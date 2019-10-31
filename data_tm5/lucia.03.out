@@ -1,0 +1,11 @@
+Balance: IT                  1572019387.77488
+Balance: MD AMIPFORC
+Balance: SN 0078 AMIP_sst:AMIP_sic
+Balance: 078 Before interpo 1572019393.59890
+Balance: 078 After  interpo 1572019393.60552
+Balance: 078 Before MPI_put 1572019393.60553
+Balance: 078 After  MPI_put 1572019393.60671
+Balance: 078 Before interpo 1572019393.60795
+Balance: 078 After  interpo 1572019393.61411
+Balance: 078 Before MPI_put 1572019393.61412
+Balance: 078 After  MPI_put 1572019393.62229
