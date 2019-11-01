@@ -3,9 +3,10 @@ import matplotlib.pyplot as plt
 import sys, glob, os, csv, time
 
 def main():
+
     files_in = []
     os.chdir(".")
-    for file in glob.glob("./data/lucia.*.out"):
+    for file in glob.glob("./data_tm5/lucia.*.out"):
         files_in.append(file)
 
     field_frames = []
@@ -57,9 +58,10 @@ def main():
         field_frames[i] = fields_origen_destiny[model_mk]
     for idx, data in enumerate(data_frames):
 
+        model_name = head_frames[idx].iloc[1][1]
+
         timesteps.insert(idx, get_timesteps(data))
 
-        model_name = head_frames[idx].iloc[1][1]
         tmp = head_frames[idx].Order.value_counts()
         num_files = tmp[model_name]
         num_fields = len(field_frames[idx].index)
@@ -149,7 +151,7 @@ def get_timesteps(data):
             timestep_coupling = last_coupling_op['Time'] - first_coupling_op['Time']
             next_coupling_start = data.iloc[i][:]
             timestep_computation = next_coupling_start['Time'] - last_coupling_op['Time']
-            if (timestep_coupling > 0) and (timestep_computation > 0):
+            if ((timestep_coupling > 0) and (timestep_computation > 0)):
                 if timestep_number == 0: # The first ts is giving strange results
                     timestep_computation = timestep_coupling = 0
                 coupling_time.append([timestep_number, timestep_computation, timestep_coupling])
@@ -160,6 +162,7 @@ def get_timesteps(data):
                 coupling_time.append(['Total', total_component_step, total_component_oasis])
                 return coupling_time
             first_coupling_op = next_coupling_start
+    return coupling_time
 
 start = time.time()
 main()

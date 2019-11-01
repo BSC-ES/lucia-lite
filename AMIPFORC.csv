@@ -1,0 +1,17 @@
+Results for AMIPFORC:
+
+Origin Direction Field_id Fields Destination
+AMIPFORC SN 78 AMIP_sst:AMIP_sic ATMIFS
+
+-------------------------
+
+ Interpolation MPI Total
+"Field 78" 0.012780189514160156 0.0 0.012780189514160156
+Sum 0.012780189514160156 0.0 0.012780189514160156
+
+-------------------------
+
+
+Timesteps:
+(timestep, computing time, coupling time)
+0,0,0
