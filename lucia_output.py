@@ -6,7 +6,7 @@ def main():
 
     files_in = []
     os.chdir(".")
-    for file in glob.glob("./data_tm5/lucia.*.out"):
+    for file in glob.glob("./full_data/lucia.*.out"):
         files_in.append(file)
 
     field_frames = []
