@@ -1,46 +1,70 @@
 import pandas as pd
 import matplotlib.pyplot as plt
-import sys, glob, os, csv, time
+import sys, glob, os, csv, time, fileinput
 
 def main():
 
-    files_in = []
     os.chdir(".")
-    for file in glob.glob("./full_data/lucia.*.out"):
-        files_in.append(file)
+    data_path = "./test_data/"
+
+    number_of_components = len(glob.glob(data_path + "lucia.??.000000"))
+
+    # Substitute MPI_by MPI_ on all files to read with pandas
+    #prepare_files(data_path)
 
     field_frames = []
-    data_frames = []
     head_frames = []
-    send_frames = receive_frames = []
+    all_data_frames = []
+    master_data_frames = []
+    send_frames = []
+    receive_frames = []
     timesteps = []
+    master_proc = []
 
-    for file in files_in:
+    for component in range(1, number_of_components + 1):
+        li = []
+        component_number = f"{component:02d}"
+        # Save a copy of the master process of each component in a separate dataframe
+        master_file_name = data_path + 'lucia.' + component_number + '.000000'
+        df = pd.read_csv(master_file_name, names=["Balance", "Field", "Order", "Action", "Time", "Extra"], delim_whitespace=True, dtype={'Field': str, 'Order': str, 'Action': str, 'Time': str, 'Extra': float}, ).iloc[:, 1:]
+        prepare_dataframe(df)
+        master_proc.append(df)
+        input_files = glob.glob(data_path + "lucia." + component_number + ".*")
+        for file in input_files:
+            df = pd.read_csv(file, names=["Balance", "Field", "Order", "Action", "Time", "Extra"], delim_whitespace=True,
+                                    dtype={'Field': str, 'Order': str, 'Action': str, 'Time': str, 'Extra': float}, ).iloc[:, 1:]
+            li.append(df)
+        full_data = pd.concat(li, axis=0, ignore_index=True)
+        prepare_dataframe(full_data)
 
-        full_data = pd.read_csv(file, names=["Balance", "Field", "Order", "Action", "Time"], delim_whitespace=True,
-                                dtype={'Field': str, 'Order': str, 'Action': str, 'Time': float}, ).iloc[:, 1:]
-
-        is_data = ~full_data['Time'].isna()
 
         # Separate header from data
-        data = full_data[is_data]
-        head = full_data[~is_data]
+        is_head = full_data['Time'].isna()
+        head = full_data[is_head]
+        data = full_data[~is_head]
+
+        # Same for the master process
+        is_head_master = master_proc[component-1]['Time'].isna()
+        master_head = master_proc[component-1][is_head_master]
+        master_data = master_proc[component - 1][~is_head_master]
 
         # DataFrame to store the Fields. Rename cols
-        fields_received = head[head['Field'] == 'RC'].drop_duplicates()
-        fields_sended = head[head['Field'] == 'SN'].drop_duplicates()
+        fields_received = master_head[master_head['Field'] == 'RC']
+        fields_sended = master_head[master_head['Field'] == 'SN']
         fields = pd.concat([fields_received, fields_sended])
         fields = fields.rename(index=str, columns={"Field": "Direction", "Order": "Field_id",
                                                    "Action": "Fields", "Time": "Destination"})
         fields['Field_id'] = pd.to_numeric(fields['Field_id'])
-        if fields.empty:    # We ignore IO servers (or components without any SN/RC field)
+        if fields.empty:  # We ignore IO servers (or components without any SN/RC field)
             continue
+
         model_name = head.iloc[1][1]
         fields.insert(0, "Origin", model_name, True)
 
-        head_frames.append(head)
+        head_frames.append(master_head)
         field_frames.append(fields)
-        data_frames.append(data)
+        all_data_frames.append(data)
+        master_data_frames.append(master_data)
         send_frames.append(fields_sended)
         receive_frames.append(fields_received)
 
@@ -56,11 +80,11 @@ def main():
         model = field_frames[i].iloc[0]['Origin']
         model_mk = fields_origen_destiny['Origin'] == model
         field_frames[i] = fields_origen_destiny[model_mk]
-    for idx, data in enumerate(data_frames):
+    for idx, data in enumerate(all_data_frames):
 
         model_name = head_frames[idx].iloc[1][1]
 
-        timesteps.insert(idx, get_timesteps(data))
+        timesteps.insert(idx, get_timesteps(master_data_frames[idx-1]))
 
         tmp = head_frames[idx].Order.value_counts()
         num_files = tmp[model_name]
@@ -71,8 +95,10 @@ def main():
 
         field_data = []
 
-        time_interp = time_MPI = 0.0
-        total_interp = total_MPI = 0.0
+        time_interp = 0.0
+        time_MPI = 0.0
+        total_interp = 0.0
+        total_MPI = 0.0
 
         # iterate for every field
         for field_num in range(num_fields):
@@ -95,7 +121,7 @@ def main():
             time_interp = (interp_end['Time'].sum() - interp_ini['Time'].sum()) / num_files
             time_MPI = (MPI_end['Time'].sum() - MPI_ini['Time'].sum()) / num_files
             total_interp += time_interp   # Total model time on interpolation
-            total_MPI += time_MPI   # Total model time on MPI
+            total_MPI += time_MPI  # Total model time on MPI
             field_data.append((time_interp, time_MPI, time_MPI+time_interp))
 
         total_data = [[total_interp, total_MPI, total_interp+total_MPI]]
@@ -129,6 +155,25 @@ def main():
         showplots(model_name, final, timesteps[idx][-1])
     return 0
 
+
+def prepare_files(path_to_data):
+    input_files = glob.glob(path_to_data + 'lucia.??.*')
+    print("Reading " + str(len(input_files)) + " files")
+
+    for file in input_files:
+        for line in fileinput.input(file, inplace=True):
+            print(line.replace("MPI ", "MPI_"))
+
+
+def prepare_dataframe(data):
+    is_MPI_mk = data['Action'] == "MPI"
+    is_MPI = data[is_MPI_mk].copy(deep=False)
+    is_MPI['Action'] = is_MPI['Action'] + "_" + is_MPI['Time']
+    is_MPI['Time'] = is_MPI['Extra']
+    data.update(is_MPI)
+    del data['Extra']
+    data.Time = data.Time.astype(float)
+
 def showplots(model_name, data_fields, data_ts):
     names = ['component_time', 'coupling_time']
     values = [data_ts[1], data_ts[2]]
@@ -136,7 +181,6 @@ def showplots(model_name, data_fields, data_ts):
     plt.ylabel('time (s)')
     plt.title(model_name)
     plt.show()
-
 
 def get_timesteps(data):
     first_coupling_op = data.iloc[0][:]
@@ -151,17 +195,14 @@ def get_timesteps(data):
             timestep_coupling = last_coupling_op['Time'] - first_coupling_op['Time']
             next_coupling_start = data.iloc[i][:]
             timestep_computation = next_coupling_start['Time'] - last_coupling_op['Time']
-            if ((timestep_coupling > 0) and (timestep_computation > 0)):
-                if timestep_number == 0: # The first ts is giving strange results
-                    timestep_computation = timestep_coupling = 0
-                coupling_time.append([timestep_number, timestep_computation, timestep_coupling])
-                total_component_step += timestep_computation
-                total_component_oasis += timestep_coupling
-                timestep_number += 1
-            else:
-                coupling_time.append(['Total', total_component_step, total_component_oasis])
-                return coupling_time
+            if timestep_number == 0:    # The first ts is giving strange results
+                timestep_computation = timestep_coupling = 0
+            coupling_time.append([timestep_number, timestep_computation, timestep_coupling])
+            total_component_step += timestep_computation
+            total_component_oasis += timestep_coupling
+            timestep_number += 1
             first_coupling_op = next_coupling_start
+    coupling_time.append(['Total', total_component_step, total_component_oasis])
     return coupling_time
 
 start = time.time()

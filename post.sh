@@ -13,8 +13,8 @@ for ((i=1; i<=end; i++)); do
 			cat $file >> $outfile
 	done
 	echo "Resulting file: $outfile"
-	#Subsitute the space between MPI and Put/Get (eazy to manage in the lucia_output.py script)
-	sed -i 's/MPI /MPI_/g' $i
+	#Subsitute the space between MPI_and Put/Get (eazy to manage in the lucia_output.py script)
+	sed -i 's/MPI_/MPI_/g' $i
 done
 
 #run the python script
