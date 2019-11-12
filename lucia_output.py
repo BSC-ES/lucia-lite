@@ -1,11 +1,12 @@
 import pandas as pd
 import matplotlib.pyplot as plt
+import numpy as np
 import sys, glob, os, csv, time, fileinput
 
 def main():
 
     os.chdir(".")
-    data_path = "./test_data/"
+    data_path = "./../data/test_data/"
 
     number_of_components = len(glob.glob(data_path + "lucia.??.000000"))
 
@@ -152,7 +153,7 @@ def main():
             writer.writerows(timesteps[idx])
         outF.close()
         writeFile.close()
-        showplots(model_name, final, timesteps[idx][-1])
+        showplots(model_name, final, timesteps[idx])
     return 0
 
 
@@ -175,11 +176,22 @@ def prepare_dataframe(data):
     data.Time = data.Time.astype(float)
 
 def showplots(model_name, data_fields, data_ts):
+    # Total component/coupling time
     names = ['component_time', 'coupling_time']
-    values = [data_ts[1], data_ts[2]]
-    plt.bar(names, values, width=0.5)
+    total_values = [data_ts[-1][1], data_ts[-1][2]]
+    plt.bar(names, total_values, width=0.5)
     plt.ylabel('time (s)')
     plt.title(model_name)
+    plt.show()
+
+    # Component time step
+    data_ts = np.array(data_ts)
+    data_ts = np.delete(data_ts, -1, 0)
+    ts = data_ts[1:32, 0].astype(float)
+    ts_time = data_ts[1:32, 1].astype(float)
+    plt.bar(ts, ts_time, width=0.1)
+    plt.title(model_name + " timesteps")
+    plt.ylabel('time (s)')
     plt.show()
 
 def get_timesteps(data):
