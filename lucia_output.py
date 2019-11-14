@@ -48,14 +48,15 @@ def main():
         # Separate header from data
         is_head = full_data['Time'].isna()
         head = full_data[is_head]
-        data = full_data[~is_head]
+        data = full_data[~is_head].copy()   # I use a full copy to avoid warning when changing column datatype
         # Field id is integer
         data.Field = data.Field.astype(int)
 
         # Same for the master process
         is_head_master = master_proc[component-1]['Time'].isna()
         master_head = master_proc[component-1][is_head_master]
-        master_data = master_proc[component - 1][~is_head_master]
+        master_data = master_proc[component - 1][~is_head_master].copy()    # I use a full copy to avoid warning when \
+        # changing column datatype
         master_data.Field = master_data.Field.astype(int)
 
         # DataFrame to store the Fields. Rename cols
