@@ -5,10 +5,13 @@ import sys, glob, os, csv, time, fileinput
 
 def main():
 
-    os.chdir(".")
     data_path = "./../data/test_data/"
     path_csv = './csv_results/'
     path_plots = './plots/'
+
+    # Create directories where outputs will be stored. Skip if already exist.
+    os.makedirs(path_csv, exist_ok=True)
+    os.makedirs(path_plots, exist_ok=True)
 
     number_of_components = len(glob.glob(data_path + "lucia.??.000000"))
 
