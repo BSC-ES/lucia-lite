@@ -150,24 +150,19 @@ def main():
         final = df.append(total)
 
         # Write to CSV
-        outF = open(file_out, "w")
-        outF.write("Results for ")
-        outF.write(model_name)
-        outF.write(":\n\n")
-        outF.close()
-        field_frames[model_name].to_csv(file_out, mode="a", encoding='utf-8', sep=' ', index=False)
-        outF = open(file_out, "a")
-        outF.write("\n-------------------------\n\n")
-        outF.close()
-        final.to_csv(file_out, mode='a', encoding='utf-8', sep=' ')
-        with open(file_out, mode='a', encoding='utf-8') as writeFile:
-            writeFile.write("\n-------------------------\n\n")
-            writeFile.write("\nTimesteps:\n")
-            writeFile.write("(timestep, computing time, coupling time)\n")
-            writer = csv.writer(writeFile)
-            writer.writerows(timesteps[model_name])
-        outF.close()
-        writeFile.close()
+        out_file = open(file_out, "w")
+        out_file.write("Results for " + model_name + ":\n\n")
+        field_frames[model_name].to_csv(out_file, mode="a", sep=',', index=False)
+        out_file.write("\n-------------------------\n\n")
+        final.to_csv(out_file, mode='a', encoding='utf-8', sep=' ')
+        out_file.write("\n-------------------------\n\n")
+        out_file.write("\nTimesteps:\n\n")
+        out_file.write("timestep, computing time, coupling time\n")
+        writer = csv.writer(out_file)
+        writer.writerows(timesteps[model_name])
+        out_file.close()
+
+        # Create plots
         showplots(model_name, final, timesteps[model_name], path_plots)
     return 0
 
@@ -188,8 +183,6 @@ def showplots(model_name, data_fields, data_ts, path_plots):
     plt.ylabel('time (s)')
     plt.title(model_name)
     plt.savefig(path_plots + model_name + '.png')
-    plt.show()
-
 
     nts = 64    # Number of timesteps to print
     # Component time step
@@ -202,7 +195,6 @@ def showplots(model_name, data_fields, data_ts, path_plots):
     plt.title(model_name + " timesteps")
     plt.ylabel('time (s)')
     plt.savefig(path_plots + model_name + '_timesteps.png')
-    plt.show()
 
     # Component coupling step
     ts_coupling = data_ts[2:nts, 2]
@@ -212,8 +204,6 @@ def showplots(model_name, data_fields, data_ts, path_plots):
     plt.title(model_name + " coupling time by step")
     plt.ylabel('time (s)')
     plt.savefig(path_plots + model_name + '_coupling_steps.png')
-    plt.show()
-
 
 def get_timesteps(data):
     first_coupling_op = data.iloc[0][:]
