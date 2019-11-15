@@ -9,7 +9,7 @@ def main():
     path_csv = './csv_results/'
     path_plots = './plots/'
 
-    ONLY_USE_MASTER = False
+    ONLY_USE_MASTER = True
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
     number_ts_to_print = 64
@@ -141,51 +141,33 @@ def main():
             # Compute time spent, update totals and save to list field_data
             time_interp = (interp_end['Time'].sum() - interp_ini['Time'].sum()) / number_of_files[model_name]
             time_mpi = (mpi_end['Time'].sum() - mpi_ini['Time'].sum()) / number_of_files[model_name]
-            total_interp += time_interp  # Total model time on interpolation
-            total_mpi += time_mpi  # Total model time on MPI
-            field_time = total_interp + total_mpi
+
+            # Save results on field_data
+            field_time = time_interp + time_mpi
             field_data.append((time_interp, time_mpi, field_time))
 
+            # Update the totals
+            total_interp += time_interp
+            total_mpi += time_mpi
+
+        # Store the totals
         total_component_coupling = total_interp + total_mpi
         total_data = [[total_interp, total_mpi, total_component_coupling]]
-
-        get_internal_oasis_time(model_name, master_data_frames[model_name],
-                                total_component_coupling, timesteps[model_name])
 
         # Create and save results to a DataFrame
         df = pd.DataFrame(field_data, columns=["Interpolation", "MPI", "Total"],
                           index=['Field_%d' % x for x in fields_id])
         total = pd.DataFrame(total_data, columns=["Interpolation", "MPI", "Total"], index=["Fields_sum"])
 
+        # Concat the totals to the results
         final = df.append(total)
 
+        # Check results
+        get_internal_oasis_time(model_name, master_data_frames[model_name],
+                                total_component_coupling, timesteps[model_name])
+
         # Write to CSV
-        out_file = open(file_out, "w")
-        out_file.write("Results for " + model_name + ":\n\n\n")
-        out_file.write("Fields that the component uses during the coupling:\n\n")
-        field_frames[model_name].to_csv(out_file, mode="a", index=False)
-        out_file.write("\n-------------------------\n\n")
-        out_file.write("Time in interpolation or MPI per Field:\n\n")
-        out_file.write("The value is computed as follows:\n"
-                       "Subtract the time before a coupling operation from the after value for a specific "
-                       "operation type (interpo/MPI_*) and Field_id.\nDo this for all coupling timesteps"
-                       "(all occurrences on the same file) and average the result (Res).\n"
-                       "Compute the average of the result (Res) coming from all the "
-                       "files of the same component.\n\n")
-        final.to_csv(out_file, mode='a')
-        out_file.write("\n-------------------------\n\n")
-        out_file.write("Timesteps:\n\n")
-        out_file.write("The value is computed as follows:\n"
-                       "Only the Master process ( MPI_rank == 0 ) of each component is used to give this information\n"
-                       "coupling_step_start = Time of the first coupling event (of any Field) in a specific timestep\n"
-                       "coupling_step_end = Time of the last coupling event in the same timestep\n"
-                       "coupling_step = coupling_step_end - coupling_step_start\n"
-                       "component_timestep(ts) = coupling_step_start(ts) - coupling_step_end(ts-1)\n"
-                       "Therefore, component_time of timestep 0 can not be computed but considered as init part.\n\n")
-        out_file.write("timestep, computing time, coupling time\n")
-        writer = csv.writer(out_file)
-        writer.writerows(timesteps[model_name])
-        out_file.close()
+        write_results(file_out, model_name, final, field_frames, timesteps)
 
         # Create plots
         show_plots(model_name, final, timesteps[model_name], number_ts_to_print, path_plots)
@@ -217,7 +199,6 @@ def get_coupling_interchanges(field_frames, model_names):
 
 
 def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots):
-
     # Total component/coupling time
     names = ['component_time', 'coupling_time']
     total_values = [data_ts[-1][1], data_ts[-1][2]]
@@ -251,15 +232,19 @@ def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots)
 
 
 def get_internal_oasis_time(model_name, data, total_fields_time, timesteps):
-    acc = 0.0
+    out_oasis = 0.0
+    in_oasis = 0.0
     prev = data.iloc[0][:]
     for i in range(1, data.shape[0]):
         actual = data.iloc[i][:]
         if (prev.Order == "After") & (actual.Order == "Before"):
-            acc += actual.Time - prev.Time
+            out_oasis += actual.Time - prev.Time
+        else:
+            in_oasis += actual.Time - prev.Time
         prev = actual
-    tmp = acc - timesteps[-1][1]
-    print(model_name, "total time out of Oasis (this includes component_ts) = ", acc)
+    tmp = out_oasis - timesteps[-1][1]
+    print(model_name, "total time out of Oasis (this includes component_ts) =", out_oasis)
+    print("Total time inside Oasis (this includes coupling_ts) =", in_oasis)
     print("Total time out of Oasis - total_component_ts == total_coupling_ts - total_fields_time")
     print(tmp, " == ", timesteps[-1][2] - total_fields_time, "\n")
 
@@ -293,6 +278,35 @@ def get_timesteps(data, base_time):
 
     coupling_time.append([int(-1), total_component_step, total_component_oasis])
     return coupling_time
+
+
+def write_results(file_out, model_name, final, field_frames, timesteps):
+    out_file = open(file_out, "w")
+    out_file.write("Results for " + model_name + ":\n\n\n")
+    out_file.write("Fields that the component uses during the coupling:\n\n")
+    field_frames[model_name].to_csv(out_file, mode="a", index=False)
+    out_file.write("\n-------------------------\n\n")
+    out_file.write("Time in interpolation or MPI per Field:\n\n")
+    out_file.write("The value is computed as follows:\n"
+                   "Subtract the time before a coupling operation from the after value for a specific "
+                   "operation type (interpo/MPI_*) and Field_id.\nDo this for all coupling timesteps"
+                   "(all occurrences on the same file) and average the result (Res).\n"
+                   "Compute the average of the result (Res) coming from all the "
+                   "files of the same component.\n\n")
+    final.to_csv(out_file, mode='a')
+    out_file.write("\n-------------------------\n\n")
+    out_file.write("Timesteps:\n\n")
+    out_file.write("The value is computed as follows:\n"
+                   "Only the Master process ( MPI_rank == 0 ) of each component is used to give this information\n"
+                   "coupling_step_start = Time of the first coupling event (of any Field) in a specific timestep\n"
+                   "coupling_step_end = Time of the last coupling event in the same timestep\n"
+                   "coupling_step = coupling_step_end - coupling_step_start\n"
+                   "component_timestep(ts) = coupling_step_start(ts) - coupling_step_end(ts-1)\n"
+                   "Therefore, component_time of timestep 0 can not be computed but considered as init part.\n\n")
+    out_file.write("timestep, computing time, coupling time\n")
+    writer = csv.writer(out_file)
+    writer.writerows(timesteps[model_name])
+    out_file.close()
 
 
 # Run
