@@ -5,9 +5,11 @@ import glob, os, csv, time
 
 
 def main():
-    data_path = "./../data/IFS_TM5_NEMO/"
+    data_path = "./../data/IFS_TM5/"
     path_csv = './csv_results/'
     path_plots = './plots/'
+
+    ONLY_USE_MASTER = False
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
     number_ts_to_print = 64
@@ -28,6 +30,7 @@ def main():
     master_proc = []
     model_names = []
     number_of_files = {}
+    base_times = {}
 
     for component in range(1, number_of_components + 1):
         li = []
@@ -35,25 +38,27 @@ def main():
         component_number = f"{component:02d}"
         # Save a copy of the master process of each component in a separate dataframe
         master_file_name = data_path + 'lucia.' + component_number + '.000000'
-        df = pd.read_csv(master_file_name,
-                         names=["Balance", "Field", "Order", "Action", "Time", "Extra"],
-                         delim_whitespace=True,
-                         dtype={'Field': str, 'Order': str, 'Action': str, 'Time': str, 'Extra': float}).iloc[:, 1:]
+        master_df = pd.read_csv(master_file_name,
+                                names=["Balance", "Field", "Order", "Action", "Time", "Extra"],
+                                delim_whitespace=True,
+                                dtype={'Field': str, 'Order': str, 'Action': str,
+                                       'Time': str, 'Extra': float}).iloc[:, 1:]
         input_files = glob.glob(data_path + "lucia." + component_number + ".*")
         for file in input_files:
             df = pd.read_csv(file,
                              names=["Balance", "Field", "Order", "Action", "Time", "Extra"],
                              delim_whitespace=True,
-                             dtype={'Field': str, 'Order': str, 'Action': str, 'Time': str, 'Extra': float}).iloc[:, 1:]
+                             dtype={'Field': str, 'Order': str, 'Action': str,
+                                    'Time': str, 'Extra': float}).iloc[:, 1:]
             li.append(df)
             num_files += 1
         full_data = pd.concat(li, axis=0, ignore_index=True)
 
         # Remove blank spaces and join MPI get and MPI put cols
         prepare_dataframe(full_data)
-        prepare_dataframe(df)
+        prepare_dataframe(master_df)
 
-        master_proc.append(df)
+        master_proc.append(master_df)
 
         # Separate header from data
         is_head = full_data['Time'].isna()
@@ -77,6 +82,7 @@ def main():
         fields = fields.rename(index=str, columns={"Field": "Operation", "Order": "Field_id",
                                                    "Action": "Fields", "Time": "Destination"})
         fields['Field_id'] = pd.to_numeric(fields['Field_id'])
+
         # We ignore IO servers (or components without any SN/RC field)
         if fields.empty:
             continue
@@ -86,6 +92,8 @@ def main():
         model_names.append(model_name)
         fields.insert(0, "Origin", model_name, True)
 
+        base_times[model_name] = float(head.iloc[0][1])
+
         head_frames.append(master_head)
         field_frames[model_name] = fields
         all_data_frames[model_name] = data
@@ -94,24 +102,19 @@ def main():
         receive_frames.append(fields_received)
 
     # Lets find the field interchanges between components
-    fields_origin_destiny = pd.concat(field_frames)
-    fields_origin_destiny = fields_origin_destiny.sort_values(by=['Field_id'])
-    fields_origin_destiny = fields_origin_destiny.reset_index(drop=True)
-    for i in range(0, fields_origin_destiny['Field_id'].max() * 2, 2):
-        fields_origin_destiny.loc[i, 'Destination'] = fields_origin_destiny.loc[i + 1, 'Origin']
-        fields_origin_destiny.loc[i + 1, 'Destination'] = fields_origin_destiny.loc[i, 'Origin']
-    for name in model_names:
-        model = field_frames[name].iloc[0]['Origin']
-        model_mk = fields_origin_destiny['Origin'] == model
-        field_frames[name] = fields_origin_destiny[model_mk]
+    field_frames = get_coupling_interchanges(field_frames, model_names)
+
     for model_name in model_names:
 
-        data = all_data_frames[model_name]
+        if ONLY_USE_MASTER:
+            data = master_data_frames[model_name]
+            number_of_files[model_name] = 1
+        else:
+            data = all_data_frames[model_name]
 
         # Find time step and coupling length by step using only master process (rank 0)
-        timesteps[model_name] = get_timesteps(master_data_frames[model_name])
+        timesteps[model_name] = get_timesteps(master_data_frames[model_name], base_times[model_name])
 
-        num_fields = len(field_frames[model_name].index)
         fields_id = field_frames[model_name].Field_id.unique()
 
         file_out = path_csv + model_name + '.csv'
@@ -122,14 +125,12 @@ def main():
         total_mpi = 0.0
 
         # iterate for every field
-        for field_num in range(num_fields):
-            # Throw data from different fields. Access the corresponding field dataframe and get the field_id from
-            # the corresponding column (Field_id) and row (for loop field_id)
-            field_id = field_frames[model_name].iloc[field_num]['Field_id']
-            field_mk = data['Field'] == field_id
+        for field in fields_id:
+            # Get data from a single field and store it on data_field.
+            field_mk = data['Field'] == field
             data_field = data[field_mk]
 
-            # Masks to filter mpi, interpolation, before and after
+            # Masks to filter mpi, interpolation, before and after operations
             is_interp = data_field['Action'] == 'interpo'
             is_before = data_field['Order'] == 'Before'
             interp_ini = data_field[is_interp & is_before]
@@ -142,9 +143,14 @@ def main():
             time_mpi = (mpi_end['Time'].sum() - mpi_ini['Time'].sum()) / number_of_files[model_name]
             total_interp += time_interp  # Total model time on interpolation
             total_mpi += time_mpi  # Total model time on MPI
-            field_data.append((time_interp, time_mpi, time_mpi + time_interp))
+            field_time = total_interp + total_mpi
+            field_data.append((time_interp, time_mpi, field_time))
 
-        total_data = [[total_interp, total_mpi, total_interp + total_mpi]]
+        total_component_coupling = total_interp + total_mpi
+        total_data = [[total_interp, total_mpi, total_component_coupling]]
+
+        get_internal_oasis_time(model_name, master_data_frames[model_name],
+                                total_component_coupling, timesteps[model_name])
 
         # Create and save results to a DataFrame
         df = pd.DataFrame(field_data, columns=["Interpolation", "MPI", "Total"],
@@ -164,7 +170,7 @@ def main():
                        "Subtract the time before a coupling operation from the after value for a specific "
                        "operation type (interpo/MPI_*) and Field_id.\nDo this for all coupling timesteps"
                        "(all occurrences on the same file) and average the result (Res).\n"
-                       "Compute the average of the result (Res) comming from all the "
+                       "Compute the average of the result (Res) coming from all the "
                        "files of the same component.\n\n")
         final.to_csv(out_file, mode='a')
         out_file.write("\n-------------------------\n\n")
@@ -182,7 +188,7 @@ def main():
         out_file.close()
 
         # Create plots
-        show_plots(model_name, final, timesteps[model_name], number_ts_to_print , path_plots)
+        show_plots(model_name, final, timesteps[model_name], number_ts_to_print, path_plots)
     return 0
 
 
@@ -194,6 +200,20 @@ def prepare_dataframe(data):
     data.update(is_mpi)
     del data['Extra']
     data.Time = data.Time.astype(float)
+
+
+def get_coupling_interchanges(field_frames, model_names):
+    fields_origin_destiny = pd.concat(field_frames)
+    fields_origin_destiny = fields_origin_destiny.sort_values(by=['Field_id'])
+    fields_origin_destiny = fields_origin_destiny.reset_index(drop=True)
+    for i in range(0, fields_origin_destiny['Field_id'].max() * 2, 2):
+        fields_origin_destiny.loc[i, 'Destination'] = fields_origin_destiny.loc[i + 1, 'Origin']
+        fields_origin_destiny.loc[i + 1, 'Destination'] = fields_origin_destiny.loc[i, 'Origin']
+    for name in model_names:
+        model = field_frames[name].iloc[0]['Origin']
+        model_mk = fields_origin_destiny['Origin'] == model
+        field_frames[name] = fields_origin_destiny[model_mk]
+    return field_frames
 
 
 def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots):
@@ -230,26 +250,47 @@ def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots)
     plt.savefig(path_plots + model_name + '_coupling_steps.png')
 
 
-def get_timesteps(data):
+def get_internal_oasis_time(model_name, data, total_fields_time, timesteps):
+    acc = 0.0
+    prev = data.iloc[0][:]
+    for i in range(1, data.shape[0]):
+        actual = data.iloc[i][:]
+        if (prev.Order == "After") & (actual.Order == "Before"):
+            acc += actual.Time - prev.Time
+        prev = actual
+    tmp = acc - timesteps[-1][1]
+    print(model_name, "total time out of Oasis (this includes component_ts) = ", acc)
+    print("Total time out of Oasis - total_component_ts == total_coupling_ts - total_fields_time")
+    print(tmp, " == ", timesteps[-1][2] - total_fields_time, "\n")
+
+
+def get_timesteps(data, base_time):
     first_coupling_op = data.iloc[0][:]
+    prev_last_coupling_op = pd.Series(['', '', '', base_time], index=['Field', 'Order', 'Action', 'Time'])
     coupling_time = []
     timestep_number = 0
-    total_component_step = total_component_oasis = 0.0
+    total_component_step = 0.0
+    total_component_oasis = 0.0
     for i in range(1, data.shape[0]):
-        a = first_coupling_op[0:data.shape[1] - 1]
-        b = data.iloc[i][0:data.shape[1] - 1]
-        if a.equals(b):
+        if (first_coupling_op.Field == data.iloc[i].Field) & \
+                (first_coupling_op.Order == data.iloc[i].Order) & \
+                (first_coupling_op.Action == data.iloc[i].Action):
+
             last_coupling_op = data.iloc[i - 1][:]
-            timestep_coupling = last_coupling_op['Time'] - first_coupling_op['Time']
             next_coupling_start = data.iloc[i][:]
-            timestep_computation = next_coupling_start['Time'] - last_coupling_op['Time']
-            if timestep_number == 0:  # The first ts is giving strange results
-                timestep_computation = timestep_coupling = 0
+
+            timestep_computation = first_coupling_op.Time - prev_last_coupling_op.Time
+            timestep_coupling = last_coupling_op.Time - first_coupling_op.Time
+
             coupling_time.append([timestep_number, timestep_computation, timestep_coupling])
             total_component_step += timestep_computation
             total_component_oasis += timestep_coupling
-            timestep_number += 1
+
+            # Update variables
             first_coupling_op = next_coupling_start
+            prev_last_coupling_op = last_coupling_op
+            timestep_number += 1
+
     coupling_time.append([int(-1), total_component_step, total_component_oasis])
     return coupling_time
 
