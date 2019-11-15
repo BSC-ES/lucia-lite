@@ -7,7 +7,8 @@ Requeriments: tested with Python 3.6.1. Pandas library needed.
 Manual:
 
 On runtime/log/001 you will find all the output produced by LUCIA (lucia.Componenet_number.MPI_process)
-Copy the post.sh and lucia_output.py scripts.
-Execute post.sh as usual (./post.sh)
+Load python module. module add python
+Execute lucia_output.py. python lucia_output.py
 
-Results of each model on a CSV file for the moment.
+Results in csv_results and plot directories.
+
