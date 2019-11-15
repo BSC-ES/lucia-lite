@@ -5,7 +5,7 @@ import glob, os, csv, time
 
 
 def main():
-    data_path = "./../data/IFS_TM5/"
+    data_path = "./../data/IFS_NEMO/"
     path_csv = './csv_results/'
     path_plots = './plots/'
 
