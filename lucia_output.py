@@ -5,7 +5,7 @@ import glob, os, csv, time
 
 
 def main():
-    data_path = "./../data/IFS_NEMO/"
+    data_path = "./../data/IFS_NEMO_TM5/"
     path_csv = './csv_results/'
     path_plots = './plots/'
 
@@ -103,6 +103,14 @@ def main():
 
     # Lets find the field interchanges between components
     field_frames = get_coupling_interchanges(field_frames, model_names)
+
+    # Find the time spend in the coupling per field
+    # Method:
+    # Subtract the time before a coupling operation from the after value for a specific
+    # operation type (interpo/MPI_*) and Field_id.\nDo this for all coupling timesteps
+    # (all occurrences on the same file) and average the result (Res).
+    # Compute the average of the result (Res) coming from all the
+    # files of the same component
 
     for model_name in model_names:
 
@@ -202,6 +210,7 @@ def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots)
     # Total component/coupling time
     names = ['component_time', 'coupling_time']
     total_values = [data_ts[-1][1], data_ts[-1][2]]
+    plt.figure(figsize=(5, 3))
     plt.bar(names, total_values, width=0.5)
     plt.ylabel('time (s)')
     plt.title(model_name)
@@ -213,8 +222,8 @@ def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots)
     # Component time step
     data_ts = np.array(data_ts)  # As numpy array
     data_ts = np.delete(data_ts, -1, 0)  # Remove total value
-    ts = data_ts[1:number_ts_to_print, 0]
-    ts_time = data_ts[1:number_ts_to_print, 1]
+    ts = data_ts[:number_ts_to_print, 0]
+    ts_time = data_ts[:number_ts_to_print, 1]
     plt.figure(figsize=(plot_width, 3))
     plt.bar(ts, ts_time, width=0.1)
     plt.title(model_name + " timesteps")
@@ -222,8 +231,8 @@ def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots)
     plt.savefig(path_plots + model_name + '_timesteps.png')
 
     # Component coupling step
-    ts_coupling = data_ts[1:number_ts_to_print, 2]
-    ts = data_ts[1:number_ts_to_print, 0]
+    ts_coupling = data_ts[:number_ts_to_print, 2]
+    ts = data_ts[:number_ts_to_print, 0]
     plt.figure(figsize=(plot_width, 3))
     plt.bar(ts, ts_coupling, width=0.1)
     plt.title(model_name + " coupling time by step")
@@ -248,6 +257,14 @@ def get_internal_oasis_time(model_name, data, total_fields_time, timesteps):
     print("Total time out of Oasis - total_component_ts == total_coupling_ts - total_fields_time")
     print(tmp, " == ", timesteps[-1][2] - total_fields_time, "\n")
 
+
+# Method:
+# Only the Master process ( MPI_rank == 0 ) of each component is used to give this information
+# coupling_step_start = Time of the first coupling event (of any Field) in a specific timestep
+# coupling_step_end = Time of the last coupling event in the same timestep
+# coupling_step = coupling_step_end - coupling_step_start
+# component_timestep(ts) = coupling_step_start(ts) - coupling_step_end(ts-1)
+# Therefore, component_time of timestep 0 can not be computed but considered as init part.
 
 def get_timesteps(data, base_time):
     first_coupling_op = data.iloc[0][:]
@@ -286,23 +303,12 @@ def write_results(file_out, model_name, final, field_frames, timesteps):
     out_file.write("Fields that the component uses during the coupling:\n\n")
     field_frames[model_name].to_csv(out_file, mode="a", index=False)
     out_file.write("\n-------------------------\n\n")
+
     out_file.write("Time in interpolation or MPI per Field:\n\n")
-    out_file.write("The value is computed as follows:\n"
-                   "Subtract the time before a coupling operation from the after value for a specific "
-                   "operation type (interpo/MPI_*) and Field_id.\nDo this for all coupling timesteps"
-                   "(all occurrences on the same file) and average the result (Res).\n"
-                   "Compute the average of the result (Res) coming from all the "
-                   "files of the same component.\n\n")
     final.to_csv(out_file, mode='a')
     out_file.write("\n-------------------------\n\n")
+
     out_file.write("Timesteps:\n\n")
-    out_file.write("The value is computed as follows:\n"
-                   "Only the Master process ( MPI_rank == 0 ) of each component is used to give this information\n"
-                   "coupling_step_start = Time of the first coupling event (of any Field) in a specific timestep\n"
-                   "coupling_step_end = Time of the last coupling event in the same timestep\n"
-                   "coupling_step = coupling_step_end - coupling_step_start\n"
-                   "component_timestep(ts) = coupling_step_start(ts) - coupling_step_end(ts-1)\n"
-                   "Therefore, component_time of timestep 0 can not be computed but considered as init part.\n\n")
     out_file.write("timestep, computing time, coupling time\n")
     writer = csv.writer(out_file)
     writer.writerows(timesteps[model_name])
