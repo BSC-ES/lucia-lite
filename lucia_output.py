@@ -5,14 +5,18 @@ import glob, os, csv, time
 
 
 def main():
-    data_path = "./../data/IFS_NEMO_TM5/"
+
+    data_path = "./../data/IFS_NEMO/"
     path_csv = './csv_results/'
     path_plots = './plots/'
 
-    ONLY_USE_MASTER = True
+    USE_MASTER_ONLY = True
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
     number_ts_to_print = 64
+
+    # Specify the number of timesteps that will be considered as initialization and, therefore, ignored for the study
+    number_of_init_ts_to_ignore = 4
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -20,15 +24,12 @@ def main():
 
     number_of_components = len(glob.glob(data_path + "lucia.??.000000"))
 
+    model_names = []
+
     field_frames = {}
-    head_frames = []
     all_data_frames = {}
     master_data_frames = {}
-    send_frames = []
-    receive_frames = []
     timesteps = {}
-    master_proc = []
-    model_names = []
     number_of_files = {}
     base_times = {}
 
@@ -52,56 +53,41 @@ def main():
                                     'Time': str, 'Extra': float}).iloc[:, 1:]
             li.append(df)
             num_files += 1
-        full_data = pd.concat(li, axis=0, ignore_index=True)
+        data_df = pd.concat(li, axis=0, ignore_index=True)
 
-        # Remove blank spaces and join MPI get and MPI put cols
-        prepare_dataframe(full_data)
-        prepare_dataframe(master_df)
+        # Remove blank spaces, join MPI get and MPI put cols. Separate headers from data.
+        head, data = prepare_dataframe(data_df)
+        master_head, master_data = prepare_dataframe(master_df)
 
-        master_proc.append(master_df)
+        # We ignore IO servers (or components without any coupling operation)
+        if master_data.empty:
+            continue
 
-        # Separate header from data
-        is_head = full_data['Time'].isna()
-        head = full_data[is_head]
-        data = full_data[~is_head].copy()  # I use a full copy to avoid warning when changing column datatype
-        # Field id is integer
-        data.Field = data.Field.astype(int)
+        # Remove bad timesteps (init and end)
+        master_data, data = delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files)
 
-        # Same for the master process
-        is_head_master = master_proc[component - 1]['Time'].isna()
-        master_head = master_proc[component - 1][is_head_master]
-        master_data = master_proc[component - 1][~is_head_master].copy()  # I use a full copy to avoid warning when \
-        # changing column datatype
-        # Field id is integer
-        master_data.Field = master_data.Field.astype(int)
+        # Get model name and base time (used in get_timesteps)
+        model_name = head.iloc[1][1]
+        base_times[model_name] = float(head.iloc[0][1])
 
         # DataFrame to store the Fields. Rename cols
         fields_received = master_head[master_head['Field'] == 'RC']
-        fields_sended = master_head[master_head['Field'] == 'SN']
-        fields = pd.concat([fields_received, fields_sended])
+        fields_sent = master_head[master_head['Field'] == 'SN']
+        fields = pd.concat([fields_received, fields_sent])
         fields = fields.rename(index=str, columns={"Field": "Operation", "Order": "Field_id",
                                                    "Action": "Fields", "Time": "Destination"})
         fields['Field_id'] = pd.to_numeric(fields['Field_id'])
 
-        # We ignore IO servers (or components without any SN/RC field)
-        if fields.empty:
-            continue
-
-        model_name = head.iloc[1][1]
         number_of_files[model_name] = num_files
         model_names.append(model_name)
         fields.insert(0, "Origin", model_name, True)
 
-        base_times[model_name] = float(head.iloc[0][1])
-
-        head_frames.append(master_head)
+        # Store the component data to main structures
         field_frames[model_name] = fields
         all_data_frames[model_name] = data
         master_data_frames[model_name] = master_data
-        send_frames.append(fields_sended)
-        receive_frames.append(fields_received)
 
-    # Lets find the field interchanges between components
+    # Find the field interchanges between components
     field_frames = get_coupling_interchanges(field_frames, model_names)
 
     # Find the time spend in the coupling per field
@@ -114,14 +100,15 @@ def main():
 
     for model_name in model_names:
 
-        if ONLY_USE_MASTER:
-            data = master_data_frames[model_name]
+        if USE_MASTER_ONLY:
+            data = master_data_frames[model_name].reset_index(drop=True)
             number_of_files[model_name] = 1
         else:
-            data = all_data_frames[model_name]
+            data = all_data_frames[model_name].reset_index(drop=True)
 
         # Find time step and coupling length by step using only master process (rank 0)
-        timesteps[model_name] = get_timesteps(master_data_frames[model_name], base_times[model_name])
+        number_of_ts, number_of_coupling_op_per_ts, timesteps[model_name] = \
+            get_timesteps(master_data_frames[model_name], base_times[model_name], number_of_init_ts_to_ignore)
 
         fields_id = field_frames[model_name].Field_id.unique()
 
@@ -182,14 +169,98 @@ def main():
     return 0
 
 
-def prepare_dataframe(data):
-    is_mpi_mk = data['Action'] == "MPI"
-    is_mpi = data[is_mpi_mk].copy(deep=False)
+def prepare_dataframe(data_in):
+
+    is_mpi_mk = data_in['Action'] == "MPI"
+    is_mpi = data_in[is_mpi_mk].copy(deep=False)
     is_mpi['Action'] = is_mpi['Action'] + "_" + is_mpi['Time']
     is_mpi['Time'] = is_mpi['Extra']
-    data.update(is_mpi)
-    del data['Extra']
-    data.Time = data.Time.astype(float)
+    data_in.update(is_mpi)
+    del data_in['Extra']
+    data_in.Time = data_in.Time.astype(float)
+
+    # Separate header from data
+    is_head = data_in['Time'].isna()
+    head = data_in[is_head]
+    data = data_in[~is_head].copy()  # I use a full copy to avoid warning when changing column datatype
+    # Field id is integer
+    data.Field = data.Field.astype(int)
+    data.reset_index(drop=True, inplace=True)
+    return head, data
+
+
+# Delete the first number_of_init_ts_to_ignore and last timesteps from data and master_data
+
+def delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files):
+    # For the master process
+    first_coupling_op = master_data.iloc[0][:-1]
+    first_coupling_op_master_mk = (master_data.Field == first_coupling_op.Field) & \
+                                  (master_data.Order == first_coupling_op.Order) & \
+                                  (master_data.Action == first_coupling_op.Action)
+    number_of_ts = first_coupling_op_master_mk.sum()
+    number_of_coupling_op_per_ts = int(first_coupling_op_master_mk.shape[0] / number_of_ts)
+    master_data = master_data.iloc[number_of_coupling_op_per_ts *
+                                   number_of_init_ts_to_ignore: -number_of_coupling_op_per_ts].copy()
+
+    # For all files read
+    coupling_op_to_ignore_master = pd.Series(False, index=['%d' % x for x in
+                                                           range(first_coupling_op_master_mk.shape[0])])
+    coupling_op_to_ignore_master[number_of_coupling_op_per_ts *
+                                 number_of_init_ts_to_ignore: -number_of_coupling_op_per_ts] = True
+
+    all_coupling_op_to_ignore = coupling_op_to_ignore_master.append([coupling_op_to_ignore_master] *
+                                                                    (num_files - 1), ignore_index=True)
+
+    data = data.iloc[data.index[all_coupling_op_to_ignore]].copy()
+
+    return master_data, data
+
+
+# Method:
+# Only the Master process ( MPI_rank == 0 ) of each component is used to give this information
+# coupling_step_start = Time of the first coupling event (of any Field) in a specific timestep
+# coupling_step_end = Time of the last coupling event in the same timestep
+# coupling_step = coupling_step_end - coupling_step_start
+# component_timestep(ts) = coupling_step_start(ts) - coupling_step_end(ts-1)
+# Therefore, component_time of timestep 0 can not be computed but considered as init part.
+
+def get_timesteps(data, base_time, number_of_init_ts_to_ignore):
+
+    first_coupling_op = data.iloc[0][:]
+    prev_last_coupling_op = pd.Series(['', '', '', base_time], index=['Field', 'Order', 'Action', 'Time'])
+
+    coupling_time = []
+
+    timestep_number = number_of_init_ts_to_ignore
+    number_of_coupling_op_per_ts = 1
+
+    total_component_step = 0.0
+    total_component_oasis = 0.0
+
+    for i in range(1, data.shape[0]):
+        if (first_coupling_op.Field == data.iloc[i].Field) & \
+                (first_coupling_op.Order == data.iloc[i].Order) & \
+                (first_coupling_op.Action == data.iloc[i].Action):
+
+            last_coupling_op = data.iloc[i - 1][:]
+            next_coupling_start = data.iloc[i][:]
+
+            timestep_computation = first_coupling_op.Time - prev_last_coupling_op.Time
+            timestep_coupling = last_coupling_op.Time - first_coupling_op.Time
+
+            coupling_time.append([timestep_number, timestep_computation, timestep_coupling])
+            total_component_step += timestep_computation
+            total_component_oasis += timestep_coupling
+
+            # Update variables for the next loop
+            first_coupling_op = next_coupling_start
+            prev_last_coupling_op = last_coupling_op
+            timestep_number += 1
+        if timestep_number == 1:
+            number_of_coupling_op_per_ts += 1
+
+    coupling_time.append([int(-1), total_component_step, total_component_oasis])
+    return timestep_number, number_of_coupling_op_per_ts, coupling_time
 
 
 def get_coupling_interchanges(field_frames, model_names):
@@ -204,6 +275,42 @@ def get_coupling_interchanges(field_frames, model_names):
         model_mk = fields_origin_destiny['Origin'] == model
         field_frames[name] = fields_origin_destiny[model_mk]
     return field_frames
+
+
+def get_internal_oasis_time(model_name, data, total_fields_time, timesteps):
+    out_oasis = 0.0
+    in_oasis = 0.0
+    prev = data.iloc[0][:]
+    for i in range(1, data.shape[0]):
+        actual = data.iloc[i][:]
+        if (prev.Order == "After") & (actual.Order == "Before"):
+            out_oasis += actual.Time - prev.Time
+        else:
+            in_oasis += actual.Time - prev.Time
+        prev = actual
+    tmp = out_oasis - timesteps[-1][1]
+    print(model_name, "total time out of Oasis (this includes component_ts) =", out_oasis)
+    print("Total time inside Oasis (this includes coupling_ts) =", in_oasis)
+    print("Total time out of Oasis - total_component_ts == total_coupling_ts - total_fields_time")
+    print(tmp, " == ", timesteps[-1][2] - total_fields_time, "\n")
+
+
+def write_results(file_out, model_name, final, field_frames, timesteps):
+    out_file = open(file_out, "w")
+    out_file.write("Results for " + model_name + ":\n\n\n")
+    out_file.write("Fields that the component uses during the coupling:\n\n")
+    field_frames[model_name].to_csv(out_file, mode="a", index=False)
+    out_file.write("\n-------------------------\n\n")
+
+    out_file.write("Time in interpolation or MPI per Field:\n\n")
+    final.to_csv(out_file, mode='a')
+    out_file.write("\n-------------------------\n\n")
+
+    out_file.write("Timesteps:\n\n")
+    out_file.write("timestep, computing time, coupling time\n")
+    writer = csv.writer(out_file)
+    writer.writerows(timesteps[model_name])
+    out_file.close()
 
 
 def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots):
@@ -238,81 +345,6 @@ def show_plots(model_name, data_fields, data_ts, number_ts_to_print, path_plots)
     plt.title(model_name + " coupling time by step")
     plt.ylabel('time (s)')
     plt.savefig(path_plots + model_name + '_coupling_steps.png')
-
-
-def get_internal_oasis_time(model_name, data, total_fields_time, timesteps):
-    out_oasis = 0.0
-    in_oasis = 0.0
-    prev = data.iloc[0][:]
-    for i in range(1, data.shape[0]):
-        actual = data.iloc[i][:]
-        if (prev.Order == "After") & (actual.Order == "Before"):
-            out_oasis += actual.Time - prev.Time
-        else:
-            in_oasis += actual.Time - prev.Time
-        prev = actual
-    tmp = out_oasis - timesteps[-1][1]
-    print(model_name, "total time out of Oasis (this includes component_ts) =", out_oasis)
-    print("Total time inside Oasis (this includes coupling_ts) =", in_oasis)
-    print("Total time out of Oasis - total_component_ts == total_coupling_ts - total_fields_time")
-    print(tmp, " == ", timesteps[-1][2] - total_fields_time, "\n")
-
-
-# Method:
-# Only the Master process ( MPI_rank == 0 ) of each component is used to give this information
-# coupling_step_start = Time of the first coupling event (of any Field) in a specific timestep
-# coupling_step_end = Time of the last coupling event in the same timestep
-# coupling_step = coupling_step_end - coupling_step_start
-# component_timestep(ts) = coupling_step_start(ts) - coupling_step_end(ts-1)
-# Therefore, component_time of timestep 0 can not be computed but considered as init part.
-
-def get_timesteps(data, base_time):
-    first_coupling_op = data.iloc[0][:]
-    prev_last_coupling_op = pd.Series(['', '', '', base_time], index=['Field', 'Order', 'Action', 'Time'])
-    coupling_time = []
-    timestep_number = 0
-    total_component_step = 0.0
-    total_component_oasis = 0.0
-    for i in range(1, data.shape[0]):
-        if (first_coupling_op.Field == data.iloc[i].Field) & \
-                (first_coupling_op.Order == data.iloc[i].Order) & \
-                (first_coupling_op.Action == data.iloc[i].Action):
-
-            last_coupling_op = data.iloc[i - 1][:]
-            next_coupling_start = data.iloc[i][:]
-
-            timestep_computation = first_coupling_op.Time - prev_last_coupling_op.Time
-            timestep_coupling = last_coupling_op.Time - first_coupling_op.Time
-
-            coupling_time.append([timestep_number, timestep_computation, timestep_coupling])
-            total_component_step += timestep_computation
-            total_component_oasis += timestep_coupling
-
-            # Update variables
-            first_coupling_op = next_coupling_start
-            prev_last_coupling_op = last_coupling_op
-            timestep_number += 1
-
-    coupling_time.append([int(-1), total_component_step, total_component_oasis])
-    return coupling_time
-
-
-def write_results(file_out, model_name, final, field_frames, timesteps):
-    out_file = open(file_out, "w")
-    out_file.write("Results for " + model_name + ":\n\n\n")
-    out_file.write("Fields that the component uses during the coupling:\n\n")
-    field_frames[model_name].to_csv(out_file, mode="a", index=False)
-    out_file.write("\n-------------------------\n\n")
-
-    out_file.write("Time in interpolation or MPI per Field:\n\n")
-    final.to_csv(out_file, mode='a')
-    out_file.write("\n-------------------------\n\n")
-
-    out_file.write("Timesteps:\n\n")
-    out_file.write("timestep, computing time, coupling time\n")
-    writer = csv.writer(out_file)
-    writer.writerows(timesteps[model_name])
-    out_file.close()
 
 
 # Run
