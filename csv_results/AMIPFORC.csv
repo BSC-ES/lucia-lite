@@ -1,0 +1,24 @@
+Results for AMIPFORC:
+
+
+Fields that the component uses during the coupling:
+
+Origin,Operation,Field_id,Fields,Destination
+AMIPFORC,SN,78,AMIP_sst:AMIP_sic,ATMIFS
+
+-------------------------
+
+Time in interpolation or MPI per Field:
+
+,Interpolation,MPI,Total
+Field_78,0.038532257080078125,0.03162956237792969,0.07016181945800781
+Fields_sum,0.038532257080078125,0.03162956237792969,0.07016181945800781
+
+-------------------------
+
+Timesteps:
+
+timestep, computing time, coupling time
+3,0.001110076904296875,0.017590045928955078
+4,0.001110076904296875,0.006429910659790039
+-1,0.00222015380859375,0.024019956588745117
