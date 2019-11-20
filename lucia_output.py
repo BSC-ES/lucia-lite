@@ -10,7 +10,9 @@ def main():
     path_csv = './csv_results/'
     path_plots = './plots/'
 
-    USE_MASTER_ONLY = True
+    # Whether if use only the master data to get the time spent in each field
+    # or use the average of all the MPI processes
+    use_master_only = True
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
     number_ts_to_print = 64
@@ -59,16 +61,19 @@ def main():
         head, data = prepare_dataframe(data_df)
         master_head, master_data = prepare_dataframe(master_df)
 
-        # We ignore IO servers (or components without any coupling operation)
+        # We ignore IO servers (or any component without coupling operations)
         if master_data.empty:
             continue
 
-        # Remove bad timesteps (init and end)
-        master_data, data = delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files)
-
-        # Get model name and base time (used in get_timesteps)
+        # Get model name
         model_name = head.iloc[1][1]
-        base_times[model_name] = float(head.iloc[0][1])
+
+        # Remove bad timesteps (init and end)
+        if number_of_init_ts_to_ignore > 0:
+            master_data, data, number_of_ts, number_of_coupling_op_per_ts, base_times[model_name] = \
+                delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files)
+        else:
+            base_times[model_name] = float(head.iloc[0][1])
 
         # DataFrame to store the Fields. Rename cols
         fields_received = master_head[master_head['Field'] == 'RC']
@@ -100,7 +105,7 @@ def main():
 
     for model_name in model_names:
 
-        if USE_MASTER_ONLY:
+        if use_master_only:
             data = master_data_frames[model_name].reset_index(drop=True)
             number_of_files[model_name] = 1
         else:
@@ -192,28 +197,32 @@ def prepare_dataframe(data_in):
 # Delete the first number_of_init_ts_to_ignore and last timesteps from data and master_data
 
 def delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files):
+
     # For the master process
     first_coupling_op = master_data.iloc[0][:-1]
     first_coupling_op_master_mk = (master_data.Field == first_coupling_op.Field) & \
                                   (master_data.Order == first_coupling_op.Order) & \
                                   (master_data.Action == first_coupling_op.Action)
     number_of_ts = first_coupling_op_master_mk.sum()
-    number_of_coupling_op_per_ts = int(first_coupling_op_master_mk.shape[0] / number_of_ts)
-    master_data = master_data.iloc[number_of_coupling_op_per_ts *
-                                   number_of_init_ts_to_ignore: -number_of_coupling_op_per_ts].copy()
-
-    # For all files read
+    number_of_coupling_op_per_ts = int(first_coupling_op_master_mk.size / number_of_ts)
     coupling_op_to_ignore_master = pd.Series(False, index=['%d' % x for x in
-                                                           range(first_coupling_op_master_mk.shape[0])])
+                                                           range(first_coupling_op_master_mk.size)])
     coupling_op_to_ignore_master[number_of_coupling_op_per_ts *
                                  number_of_init_ts_to_ignore: -number_of_coupling_op_per_ts] = True
 
-    all_coupling_op_to_ignore = coupling_op_to_ignore_master.append([coupling_op_to_ignore_master] *
-                                                                    (num_files - 1), ignore_index=True)
+    # Get the time of the last coupling operation ignored and use it as component base time
+    base_time = master_data.iloc[(number_of_init_ts_to_ignore * number_of_coupling_op_per_ts) - 1].Time
 
-    data = data.iloc[data.index[all_coupling_op_to_ignore]].copy()
+    # Keep only valid timesteps
+    master_data = master_data.iloc[master_data.index[coupling_op_to_ignore_master]]
 
-    return master_data, data
+    # Do the same for all files read
+    # The same mask can be used for all files read
+    all_coupling_op_to_ignore = pd.concat([coupling_op_to_ignore_master] * num_files, ignore_index=True)
+
+    data = data.iloc[data.index[all_coupling_op_to_ignore]]
+
+    return master_data, data, number_of_ts, number_of_coupling_op_per_ts, base_time
 
 
 # Method:
