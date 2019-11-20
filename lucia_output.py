@@ -6,7 +6,7 @@ import glob, os, csv, time
 
 def main():
 
-    data_path = "./../data/IFS_NEMO/"
+    data_path = "./../data/IFS_TM5/"
     path_csv = './csv_results/'
     path_plots = './plots/'
 
@@ -197,6 +197,8 @@ def prepare_dataframe(data_in):
 # Delete the first number_of_init_ts_to_ignore and last timesteps from data and master_data
 
 def delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files):
+    total_number_of_coupling_op = master_data.shape[0]
+    number_of_coupling_op_per_ts = []
 
     # For the master process
     first_coupling_op = master_data.iloc[0][:-1]
@@ -204,14 +206,16 @@ def delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_file
                                   (master_data.Order == first_coupling_op.Order) & \
                                   (master_data.Action == first_coupling_op.Action)
     number_of_ts = first_coupling_op_master_mk.sum()
-    number_of_coupling_op_per_ts = int(first_coupling_op_master_mk.size / number_of_ts)
+
+    # Get the indexes for the first coupling operation in each timestep (number of coupling op per ts can be irregular)
+    idx_first_coupling_op = first_coupling_op_master_mk.index[first_coupling_op_master_mk]
+
     coupling_op_to_ignore_master = pd.Series(False, index=['%d' % x for x in
-                                                           range(first_coupling_op_master_mk.size)])
-    coupling_op_to_ignore_master[number_of_coupling_op_per_ts *
-                                 number_of_init_ts_to_ignore: -number_of_coupling_op_per_ts] = True
+                                                           range(total_number_of_coupling_op)])
+    coupling_op_to_ignore_master[idx_first_coupling_op[number_of_init_ts_to_ignore]: idx_first_coupling_op[-1]] = True
 
     # Get the time of the last coupling operation ignored and use it as component base time
-    base_time = master_data.iloc[(number_of_init_ts_to_ignore * number_of_coupling_op_per_ts) - 1].Time
+    base_time = master_data.iloc[idx_first_coupling_op[number_of_init_ts_to_ignore] - 1].Time
 
     # Keep only valid timesteps
     master_data = master_data.iloc[master_data.index[coupling_op_to_ignore_master]]
