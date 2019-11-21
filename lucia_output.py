@@ -6,19 +6,21 @@ import glob, os, csv, time
 
 def main():
 
+    # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
     data_path = "./../data/IFS_TM5/"
     path_csv = './csv_results/'
     path_plots = './plots/'
 
     # Whether if use only the master data to get the time spent in each field
     # or use the average of all the MPI processes
-    use_master_only = True
+    use_master_only = False
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
     number_ts_to_print = 64
 
-    # Specify the number of timesteps that will be considered as initialization and, therefore, ignored for the study
-    number_of_init_ts_to_ignore = 4
+    # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
+    number_of_init_ts_to_ignore = 20
+    number_of_end_ts_to_ignore = 10
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -39,23 +41,31 @@ def main():
         li = []
         num_files = 0
         component_number = f"{component:02d}"
-        # Save a copy of the master process of each component in a separate dataframe
-        master_file_name = data_path + 'lucia.' + component_number + '.000000'
-        master_df = pd.read_csv(master_file_name,
-                                names=["Balance", "Field", "Order", "Action", "Time", "Extra"],
-                                delim_whitespace=True,
-                                dtype={'Field': str, 'Order': str, 'Action': str,
-                                       'Time': str, 'Extra': float}).iloc[:, 1:]
         input_files = glob.glob(data_path + "lucia." + component_number + ".*")
+        master_file_name = data_path + 'lucia.' + component_number + '.000000'
         for file in input_files:
-            df = pd.read_csv(file,
-                             names=["Balance", "Field", "Order", "Action", "Time", "Extra"],
-                             delim_whitespace=True,
-                             dtype={'Field': str, 'Order': str, 'Action': str,
-                                    'Time': str, 'Extra': float}).iloc[:, 1:]
-            li.append(df)
-            num_files += 1
-        data_df = pd.concat(li, axis=0, ignore_index=True)
+            if file == master_file_name:
+                # Save a copy of the master process of each component in a separate dataframe
+                master_df = pd.read_csv(master_file_name,
+                                        names=["Balance", "Field", "Order", "Action", "Time", "Extra"],
+                                        delim_whitespace=True,
+                                        dtype={'Field': str, 'Order': str, 'Action': str,
+                                               'Time': str, 'Extra': float}).iloc[:, 1:]
+            elif not use_master_only:
+                df = pd.read_csv(file,
+                                 names=["Balance", "Field", "Order", "Action", "Time", "Extra"],
+                                 delim_whitespace=True,
+                                 dtype={'Field': str, 'Order': str, 'Action': str,
+                                        'Time': str, 'Extra': float}).iloc[:, 1:]
+                li.append(df)
+                num_files += 1
+
+        # In case the component only uses one MPI process or use_master_only is True, the data is copied from the master
+        if not li:
+            num_files = 1
+            data_df = master_df.copy()
+        else:
+            data_df = pd.concat(li, axis=0, ignore_index=True)
 
         # Remove blank spaces, join MPI get and MPI put cols. Separate headers from data.
         head, data = prepare_dataframe(data_df)
@@ -69,11 +79,22 @@ def main():
         model_name = head.iloc[1][1]
 
         # Remove bad timesteps (init and end)
-        if number_of_init_ts_to_ignore > 0:
-            master_data, data, number_of_ts, number_of_coupling_op_per_ts, base_times[model_name] = \
-                delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files)
+        if number_of_init_ts_to_ignore > 0 or number_of_end_ts_to_ignore > 0:
+            master_data, number_of_ts, number_of_coupling_op, base_times[model_name] = \
+                delete_irregular_ts(master_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, 1)
+            if not use_master_only:
+                data, *_ = delete_irregular_ts(data, model_name, number_of_init_ts_to_ignore,
+                                               number_of_end_ts_to_ignore, num_files)
         else:
             base_times[model_name] = float(head.iloc[0][1])
+
+        # Check that there is still data after removing the init and end timesteps
+        if master_data.empty:
+            print("Model", model_name, "has no data!")
+            print("Check that the number of timesteps ignored (init and end) is not greater than the total number of "
+                  "timesteps of the component. ")
+            del model_names[model_name]
+            continue
 
         # DataFrame to store the Fields. Rename cols
         fields_received = master_head[master_head['Field'] == 'RC']
@@ -92,8 +113,8 @@ def main():
         all_data_frames[model_name] = data
         master_data_frames[model_name] = master_data
 
-    # Find the field interchanges between components
-    field_frames = get_coupling_interchanges(field_frames, model_names)
+    # Find the field interchanges between components. Stored in field_frames
+    get_coupling_interchanges(field_frames, model_names)
 
     # Find the time spend in the coupling per field
     # Method:
@@ -195,38 +216,61 @@ def prepare_dataframe(data_in):
 
 
 # Delete the first number_of_init_ts_to_ignore and last timesteps from data and master_data
+# It is considered that all MPI processes do the same work during the process except for the master (rank 0) that
+# can be different. Otherwise, it won't work.
 
-def delete_irregular_ts(master_data, data, number_of_init_ts_to_ignore, num_files):
-    total_number_of_coupling_op = master_data.shape[0]
-    number_of_coupling_op_per_ts = []
+def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, num_files):
 
-    # For the master process
-    first_coupling_op = master_data.iloc[0][:-1]
-    first_coupling_op_master_mk = (master_data.Field == first_coupling_op.Field) & \
-                                  (master_data.Order == first_coupling_op.Order) & \
-                                  (master_data.Action == first_coupling_op.Action)
-    number_of_ts = first_coupling_op_master_mk.sum()
+    first_coupling_op = in_data.iloc[0][:-1]
+    first_coupling_op_mk = (in_data.Field == first_coupling_op.Field) & \
+                                  (in_data.Order == first_coupling_op.Order) & \
+                                  (in_data.Action == first_coupling_op.Action)
+    number_of_ts = first_coupling_op_mk.sum() // num_files
+
+    if number_of_init_ts_to_ignore + number_of_end_ts_to_ignore > number_of_ts:
+        print("In component", model_name, ", the number of timesteps to ignore is greater "
+                                          "than the number of timesteps executed.")
+        print("We decide not to remove any timestep for this component.\n"
+              "Modify function delete_irregular_ts() in case you want a different behaviour")
+        number_of_init_ts_to_ignore = 0
+        number_of_end_ts_to_ignore = 0
 
     # Get the indexes for the first coupling operation in each timestep (number of coupling op per ts can be irregular)
-    idx_first_coupling_op = first_coupling_op_master_mk.index[first_coupling_op_master_mk]
+    idx_first_coupling_op = first_coupling_op_mk.index[first_coupling_op_mk]
 
-    coupling_op_to_ignore_master = pd.Series(False, index=['%d' % x for x in
-                                                           range(total_number_of_coupling_op)])
-    coupling_op_to_ignore_master[idx_first_coupling_op[number_of_init_ts_to_ignore]: idx_first_coupling_op[-1]] = True
+    # Create a mask to filter the data
+    number_of_coupling_op = in_data.shape[0] // num_files
+    coupling_op_to_ignore = pd.Series(False, index=['%d' % x for x in range(number_of_coupling_op)])
+
+    # If no end ts to ignore, take data until the end
+    if number_of_end_ts_to_ignore == 0:
+        coupling_op_to_ignore[idx_first_coupling_op[number_of_init_ts_to_ignore]:] = True
+    else:
+        coupling_op_to_ignore[idx_first_coupling_op[number_of_init_ts_to_ignore]:
+                              idx_first_coupling_op[-number_of_end_ts_to_ignore]] = True
+    coupling_op_to_ignore = pd.concat([coupling_op_to_ignore] * num_files)
 
     # Get the time of the last coupling operation ignored and use it as component base time
-    base_time = master_data.iloc[idx_first_coupling_op[number_of_init_ts_to_ignore] - 1].Time
+    base_time = in_data.iloc[idx_first_coupling_op[number_of_init_ts_to_ignore] - 1].Time
 
     # Keep only valid timesteps
-    master_data = master_data.iloc[master_data.index[coupling_op_to_ignore_master]]
+    in_data = in_data.iloc[in_data.index[coupling_op_to_ignore]]
 
-    # Do the same for all files read
-    # The same mask can be used for all files read
-    all_coupling_op_to_ignore = pd.concat([coupling_op_to_ignore_master] * num_files, ignore_index=True)
-
-    data = data.iloc[data.index[all_coupling_op_to_ignore]]
-
-    return master_data, data, number_of_ts, number_of_coupling_op_per_ts, base_time
+    # Get timesteps (should be in a different function) TODO
+    first_coupling_op_mk = (in_data.Field == first_coupling_op.Field) & \
+                           (in_data.Order == first_coupling_op.Order) & \
+                           (in_data.Action == first_coupling_op.Action)
+    idx_first_coupling_op = first_coupling_op_mk.index[first_coupling_op_mk]
+    last_coupling_op = in_data.iloc[-1][:-1]
+    last_coupling_op_mk = (in_data.Field == last_coupling_op.Field) & \
+                           (in_data.Order == last_coupling_op.Order) & \
+                           (in_data.Action == last_coupling_op.Action)
+    a = in_data[last_coupling_op_mk].Time
+    b = in_data[first_coupling_op_mk].Time
+    a = a.reset_index(drop=True)
+    b = b.reset_index(drop=True)
+    asdf = a.subtract(b)
+    return in_data, number_of_ts, number_of_coupling_op, base_time
 
 
 # Method:
@@ -287,7 +331,6 @@ def get_coupling_interchanges(field_frames, model_names):
         model = field_frames[name].iloc[0]['Origin']
         model_mk = fields_origin_destiny['Origin'] == model
         field_frames[name] = fields_origin_destiny[model_mk]
-    return field_frames
 
 
 def get_internal_oasis_time(model_name, data, total_fields_time, timesteps):
