@@ -131,14 +131,14 @@ def main():
     # Compute the average of the result (Res) coming from all the
     # files of the same component
 
-    for model_name in model_names:
+    for component in model_names:
 
         if use_master_only:
-            data = master_data_frames[model_name].reset_index(drop=True)
+            data = master_data_frames[component].reset_index(drop=True)
         else:
-            data = all_data_frames[model_name].reset_index(drop=True)
+            data = all_data_frames[component].reset_index(drop=True)
 
-        fields_id = field_frames[model_name].Field_id.unique()
+        fields_id = field_frames[component].Field_id.unique()
 
         field_data = []
 
@@ -164,24 +164,24 @@ def main():
             mpi_get_end = data_field[is_mpi_get & ~is_before]
 
             # Compute time spent, update totals and save to list field_data
-            time_interp = (interp_end.Time.sum() - interp_ini.Time.sum()) / number_of_files[model_name]
-            time_mpi_put = (mpi_put_end.Time.sum() - mpi_put_ini.Time.sum()) / number_of_files[model_name]
-            time_mpi_get = (mpi_get_end.Time.sum() - mpi_get_ini.Time.sum()) / number_of_files[model_name]
+            time_interp = (interp_end.Time.sum() - interp_ini.Time.sum()) / number_of_files[component]
+            time_mpi_put = (mpi_put_end.Time.sum() - mpi_put_ini.Time.sum()) / number_of_files[component]
+            time_mpi_get = (mpi_get_end.Time.sum() - mpi_get_ini.Time.sum()) / number_of_files[component]
 
             # Save results on field_data
             field_time = time_interp + time_mpi_get + time_mpi_put
             field_data.append((field, time_interp, time_mpi_put, time_mpi_get, field_time))
 
         # Create and save results to a DataFrame
-        final_field_results[model_name] = pd.DataFrame(field_data, columns=["Field_id", "Interpolation", "MPI_put",
-                                                                            "MPI_get", "Total"])
+        final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "Interpolation", "MPI_put",
+                                                                           "MPI_get", "Total"])
 
-        total_interp = final_field_results[model_name].Interpolation.sum()
-        total_mpi = final_field_results[model_name].MPI_put.sum() + final_field_results[model_name].MPI_get.sum()
+        total_interp = final_field_results[component].Interpolation.sum()
+        total_mpi = final_field_results[component].MPI_put.sum() + final_field_results[component].MPI_get.sum()
 
         # Check results
-        check_results(model_name, master_data_frames[model_name],
-                      total_mpi, timesteps[model_name])
+        check_results(component, master_data_frames[component],
+                      total_mpi, timesteps[component])
 
     # Write to CSV
     write_results(model_names, field_frames, final_field_results, timesteps, path_csv)
@@ -190,6 +190,14 @@ def main():
     show_plots(model_names, final_field_results, timesteps, number_ts_to_print, path_plots)
 
     # Find dependencies between components. For now, I only use MPI_wait times (Oasis_get) TODO
+
+    for component in model_names:
+        for other_component in model_names:
+            if component != other_component:
+                fields = field_frames[component][field_frames[component].Destination == other_component]
+                fields_id = fields.Field_id
+                total_time = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)].Total.sum()
+                print("Component", component, "has an overhead of", total_time, "seconds", "due to coupling with", other_component)
 
     return 0
 
