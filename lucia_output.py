@@ -16,10 +16,10 @@ def main():
     use_master_only = True
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
-    number_ts_to_print = 64
+    number_ts_to_print = 8
 
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    number_of_init_ts_to_ignore = 2
+    number_of_init_ts_to_ignore = 3
     number_of_end_ts_to_ignore = 0
 
     # Create directories where outputs will be stored. Skip if already exist.
@@ -185,8 +185,8 @@ def main():
         final = df.append(total)
 
         # Check results
-        get_internal_oasis_time(model_name, master_data_frames[model_name],
-                                total_component_coupling, timesteps[model_name])
+        check_results(model_name, master_data_frames[model_name],
+                      total_component_coupling, timesteps[model_name])
 
         # Write to CSV
         write_results(file_out, model_name, final, field_frames, timesteps[model_name])
@@ -221,6 +221,8 @@ def prepare_dataframe(data_in):
 # can be different. Otherwise, it won't work.
 
 def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, num_files):
+
+    idx = []
 
     first_coupling_op = in_data.iloc[0][:-1]
     first_coupling_op_mk = (in_data.Field == first_coupling_op.Field) & \
@@ -272,9 +274,17 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
     a = a.shift(1)
     a.iloc[0] = base_time
     component_timesteps = new_data[first_coupling_op_mk].Time - a.values
-    frame = {'Component_time': component_timesteps, 'Coupling_time': coupling_timesteps.values}
-    timesteps = pd.DataFrame(frame, )
-    timesteps.reset_index(drop=True, inplace=True)
+    frame = {'Component_time': component_timesteps.values, 'Coupling_time': coupling_timesteps.values}
+
+    # Compute the indexes for the result. It should match with the corresponding timestep number.
+    tmp = number_of_init_ts_to_ignore
+    for i in range(number_of_ts):
+        idx.append(tmp)
+        tmp += 1
+    try:
+        timesteps = pd.DataFrame(frame, index=[idx])
+    except:
+        timesteps = pd.DataFrame(frame)
     return new_data, number_of_ts, number_of_coupling_op, base_time, timesteps
 
 
@@ -291,7 +301,7 @@ def get_coupling_interchanges(field_frames, model_names):
         field_frames[name] = fields_origin_destiny[model_mk]
 
 
-def get_internal_oasis_time(model_name, data, total_fields_time, timesteps):
+def check_results(model_name, data, total_fields_time, timesteps):
     out_oasis = 0.0
     in_oasis = 0.0
     prev = data.iloc[0][:]
@@ -328,8 +338,6 @@ def write_results(file_out, model_name, final, field_frames, timesteps):
 
 def show_plots(model_name, data_fields, data_ts, number_ts_to_print, number_of_init_ts_to_ignore, path_plots):
 
-    ts = []
-
     # Total component/coupling time
     names = ['component_time', 'coupling_time']
     total_component_time = data_ts.Component_time.sum()
@@ -342,28 +350,22 @@ def show_plots(model_name, data_fields, data_ts, number_ts_to_print, number_of_i
     plt.savefig(path_plots + model_name + '.png')
 
     number_ts_to_print = min(number_ts_to_print, data_ts.shape[0])
-    tmp = number_of_init_ts_to_ignore
-    for i in range(number_ts_to_print):
-        ts.append(tmp)
-        tmp += 1
+
+    data_to_print = data_ts.iloc[:number_ts_to_print, :]
 
     # Set plots width automatically depending on the number of timesteps to be printed
-    plot_width = max(number_ts_to_print / 5, 4)
+    plot_width = max(number_ts_to_print//5, 4)
 
-    # Component time step
-    ts_time = data_ts.iloc[:number_ts_to_print, 0]
+    # Plot component timesteps
     plt.figure(figsize=(plot_width, 3))
-    plt.bar(ts, ts_time, width=0.1)
-    plt.title(model_name + " timesteps")
-    plt.ylabel('time (s)')
+    data_to_print.plot(kind='bar', y='Component_time', legend=False, title='Component_timesteps')
+    plt.ylabel("time (s)")
     plt.savefig(path_plots + model_name + '_timesteps.png')
 
-    # Component coupling step
-    ts_coupling = data_ts.iloc[:number_ts_to_print, 1]
+    # Plot coupling timesteps
     plt.figure(figsize=(plot_width, 3))
-    plt.bar(ts, ts_coupling, width=0.1)
-    plt.title(model_name + " coupling time by step")
-    plt.ylabel('time (s)')
+    data_to_print.plot(kind='bar', y='Coupling_time', legend=False, title='Coupling_timesteps', color='r')
+    plt.ylabel("time (s)")
     plt.savefig(path_plots + model_name + '_coupling_steps.png')
 
 
