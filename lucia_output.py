@@ -36,6 +36,7 @@ def main():
     timesteps = {}
     number_of_files = {}
     base_times = {}
+    final_field_results = {}
 
     # Read files and store data into pandas dataframes
     for component in range(1, number_of_components + 1):
@@ -139,8 +140,6 @@ def main():
 
         fields_id = field_frames[model_name].Field_id.unique()
 
-        file_out = path_csv + model_name + '.csv'
-
         field_data = []
 
         total_interp = 0.0
@@ -149,50 +148,49 @@ def main():
         # iterate for every field
         for field in fields_id:
             # Get data from a single field and store it on data_field.
-            field_mk = data['Field'] == field
+            field_mk = data.Field == field
             data_field = data[field_mk]
 
             # Masks to filter mpi, interpolation, before and after operations
-            is_interp = data_field['Action'] == 'interpo'
-            is_before = data_field['Order'] == 'Before'
+            is_interp = data_field.Action == 'interpo'
+            is_mpi_put = data_field.Action == 'MPI_put'
+            is_mpi_get = data_field.Action == 'MPI_get'
+            is_before = data_field.Order == 'Before'
             interp_ini = data_field[is_interp & is_before]
             interp_end = data_field[is_interp & ~is_before]
-            mpi_ini = data_field[~is_interp & is_before]
-            mpi_end = data_field[~is_interp & ~is_before]
+            mpi_put_ini = data_field[is_mpi_put & is_before]
+            mpi_put_end = data_field[is_mpi_put & ~is_before]
+            mpi_get_ini = data_field[is_mpi_get & is_before]
+            mpi_get_end = data_field[is_mpi_get & ~is_before]
 
             # Compute time spent, update totals and save to list field_data
-            time_interp = (interp_end['Time'].sum() - interp_ini['Time'].sum()) / number_of_files[model_name]
-            time_mpi = (mpi_end['Time'].sum() - mpi_ini['Time'].sum()) / number_of_files[model_name]
+            time_interp = (interp_end.Time.sum() - interp_ini.Time.sum()) / number_of_files[model_name]
+            time_mpi_put = (mpi_put_end.Time.sum() - mpi_put_ini.Time.sum()) / number_of_files[model_name]
+            time_mpi_get = (mpi_get_end.Time.sum() - mpi_get_ini.Time.sum()) / number_of_files[model_name]
 
             # Save results on field_data
-            field_time = time_interp + time_mpi
-            field_data.append((time_interp, time_mpi, field_time))
-
-            # Update the totals
-            total_interp += time_interp
-            total_mpi += time_mpi
-
-        # Store the totals
-        total_component_coupling = total_interp + total_mpi
-        total_data = [[total_interp, total_mpi, total_component_coupling]]
+            field_time = time_interp + time_mpi_get + time_mpi_put
+            field_data.append((field, time_interp, time_mpi_put, time_mpi_get, field_time))
 
         # Create and save results to a DataFrame
-        df = pd.DataFrame(field_data, columns=["Interpolation", "MPI", "Total"],
-                          index=['Field_%d' % x for x in fields_id])
-        total = pd.DataFrame(total_data, columns=["Interpolation", "MPI", "Total"], index=["Fields_sum"])
+        final_field_results[model_name] = pd.DataFrame(field_data, columns=["Field_id", "Interpolation", "MPI_put",
+                                                                            "MPI_get", "Total"])
 
-        # Concat the totals to the results
-        final = df.append(total)
+        total_interp = final_field_results[model_name].Interpolation.sum()
+        total_mpi = final_field_results[model_name].MPI_put.sum() + final_field_results[model_name].MPI_get.sum()
 
         # Check results
         check_results(model_name, master_data_frames[model_name],
-                      total_component_coupling, timesteps[model_name])
+                      total_mpi, timesteps[model_name])
 
-        # Write to CSV
-        write_results(file_out, model_name, final, field_frames, timesteps[model_name])
+    # Write to CSV
+    write_results(model_names, field_frames, final_field_results, timesteps, path_csv)
 
-        # Create plots
-        show_plots(model_name, final, timesteps[model_name], number_ts_to_print, number_of_init_ts_to_ignore, path_plots)
+    # Create plots
+    show_plots(model_names, final_field_results, timesteps, number_ts_to_print, path_plots)
+
+    # Find dependencies between components. For now, I only use MPI_wait times (Oasis_get) TODO
+
     return 0
 
 
@@ -276,11 +274,12 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
     component_timesteps = new_data[first_coupling_op_mk].Time - a.values
     frame = {'Component_time': component_timesteps.values, 'Coupling_time': coupling_timesteps.values}
 
-    # Compute the indexes for the result. It should match with the corresponding timestep number.
+    # Calculate the indexes for the result. It should match with the corresponding timestep number.
     tmp = number_of_init_ts_to_ignore
     for i in range(number_of_ts):
         idx.append(tmp)
         tmp += 1
+    # TODO this is not professional xd
     try:
         timesteps = pd.DataFrame(frame, index=[idx])
     except:
@@ -319,54 +318,65 @@ def check_results(model_name, data, total_fields_time, timesteps):
     print(tmp, " == ", timesteps.Coupling_time.sum() - total_fields_time, "\n")
 
 
-def write_results(file_out, model_name, final, field_frames, timesteps):
-    out_file = open(file_out, "w")
-    out_file.write("Results for " + model_name + ":\n\n\n")
-    out_file.write("Fields that the component uses during the coupling:\n\n")
-    field_frames[model_name].to_csv(out_file, mode="a", index=False)
-    out_file.write("\n-------------------------\n\n")
+def write_results(model_names, field_frames, final_field_results, timesteps, path_csv):
 
-    out_file.write("Time in interpolation or MPI per Field:\n\n")
-    final.to_csv(out_file, mode='a')
-    out_file.write("\n-------------------------\n\n")
+    for model_name in model_names:
+        file_out = path_csv + model_name + '.csv'
 
-    out_file.write("Timesteps:\n\n")
-    out_file.write("timestep, computing time, coupling time\n")
-    timesteps.to_csv(out_file, mode='a')
-    out_file.close()
+        out_file = open(file_out, "w")
+        out_file.write("Results for " + model_name + ":\n\n\n")
+        out_file.write("Fields that the component uses during the coupling:\n\n")
+        field_frames[model_name].to_csv(out_file, mode="a", index=False)
+        out_file.write("\n-------------------------\n\n")
+
+        out_file.write("Time in interpolation or MPI per Field:\n\n")
+        timesteps[model_name].to_csv(out_file, mode='a', index=False)
+        out_file.write("\nSum (interpo MPI Total):\n")
+        total_interpo = final_field_results[model_name].Interpolation.sum()
+        total_MPI_put = final_field_results[model_name].MPI_put.sum()
+        total_MPI_get = final_field_results[model_name].MPI_get.sum()
+        total = total_interpo + total_MPI_put + total_MPI_get
+        out_file.write(str(total_interpo) + ',' + str(total_MPI_put) + ',' + str(total_MPI_get) + ',' + str(total))
+        out_file.write("\n-------------------------\n\n")
+
+        out_file.write("Timesteps:\n\n")
+        out_file.write("timestep, computing time, coupling time\n")
+        timesteps[model_name].to_csv(out_file, mode='a')
+        out_file.close()
 
 
-def show_plots(model_name, data_fields, data_ts, number_ts_to_print, number_of_init_ts_to_ignore, path_plots):
+def show_plots(model_names, data_fields, data_ts, number_ts_to_print, path_plots):
 
-    # Total component/coupling time
-    names = ['component_time', 'coupling_time']
-    total_component_time = data_ts.Component_time.sum()
-    total_coupling_time = data_ts.Coupling_time.sum()
-    total_values = [total_component_time, total_coupling_time]
-    plt.figure(figsize=(5, 3))
-    plt.bar(names, total_values, width=0.5)
-    plt.ylabel('time (s)')
-    plt.title(model_name)
-    plt.savefig(path_plots + model_name + '.png')
+    for model_name in model_names:
+        # Total component/coupling time
+        names = ['component_time', 'coupling_time']
+        total_component_time = data_ts[model_name].Component_time.sum()
+        total_coupling_time = data_ts[model_name].Coupling_time.sum()
+        total_values = [total_component_time, total_coupling_time]
+        plt.figure(figsize=(5, 3))
+        plt.bar(names, total_values, width=0.5)
+        plt.ylabel('time (s)')
+        plt.title(model_name)
+        plt.savefig(path_plots + model_name + '.png')
 
-    number_ts_to_print = min(number_ts_to_print, data_ts.shape[0])
+        number_ts_to_print = min(number_ts_to_print, data_ts[model_name].shape[0])
 
-    data_to_print = data_ts.iloc[:number_ts_to_print, :]
+        data_to_print = data_ts[model_name].iloc[:number_ts_to_print, :]
 
-    # Set plots width automatically depending on the number of timesteps to be printed
-    plot_width = max(number_ts_to_print//5, 4)
+        # Set plots width automatically depending on the number of timesteps to be printed
+        plot_width = max(number_ts_to_print//5, 4)
 
-    # Plot component timesteps
-    plt.figure(figsize=(plot_width, 3))
-    data_to_print.plot(kind='bar', y='Component_time', legend=False, title='Component_timesteps')
-    plt.ylabel("time (s)")
-    plt.savefig(path_plots + model_name + '_timesteps.png')
+        # Plot component timesteps
+        plt.figure(figsize=(plot_width, 3))
+        data_to_print.plot(kind='bar', y='Component_time', legend=False, title='Component_timesteps')
+        plt.ylabel("time (s)")
+        plt.savefig(path_plots + model_name + '_timesteps.png')
 
-    # Plot coupling timesteps
-    plt.figure(figsize=(plot_width, 3))
-    data_to_print.plot(kind='bar', y='Coupling_time', legend=False, title='Coupling_timesteps', color='r')
-    plt.ylabel("time (s)")
-    plt.savefig(path_plots + model_name + '_coupling_steps.png')
+        # Plot coupling timesteps
+        plt.figure(figsize=(plot_width, 3))
+        data_to_print.plot(kind='bar', y='Coupling_time', legend=False, title='Coupling_timesteps', color='r')
+        plt.ylabel("time (s)")
+        plt.savefig(path_plots + model_name + '_coupling_steps.png')
 
 
 # Run
