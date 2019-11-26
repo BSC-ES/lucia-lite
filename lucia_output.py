@@ -37,6 +37,7 @@ def main():
     number_of_files = {}
     base_times = {}
     final_field_results = {}
+    all_component_dependencies = {}
 
     # Read files and store data into pandas dataframes
     for component in range(1, number_of_components + 1):
@@ -180,25 +181,19 @@ def main():
         total_mpi = final_field_results[component].MPI_put.sum() + final_field_results[component].MPI_get.sum()
 
         # Check results
-        check_results(component, master_data_frames[component],
-                      total_mpi, timesteps[component])
+        #check_results(component, master_data_frames[component],
+        #              total_mpi, timesteps[component])
+
+    # Find dependencies between components
+    get_component_dependencies(model_names, field_frames, final_field_results, all_component_dependencies)
 
     # Write to CSV
     write_results(model_names, field_frames, final_field_results, timesteps, path_csv)
 
     # Create plots
-    show_plots(model_names, final_field_results, timesteps, number_ts_to_print, path_plots)
+    show_plots(model_names, final_field_results, timesteps, all_component_dependencies, number_ts_to_print, path_plots)
 
-    # Find dependencies between components. For now, I only use MPI_wait times (Oasis_get) TODO
-
-    for component in model_names:
-        for other_component in model_names:
-            if component != other_component:
-                fields = field_frames[component][field_frames[component].Destination == other_component]
-                fields_id = fields.Field_id
-                total_time = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)].Total.sum()
-                print("Component", component, "has an overhead of", total_time, "seconds", "due to coupling with", other_component)
-
+    print("Exiting main()")
     return 0
 
 
@@ -353,13 +348,13 @@ def write_results(model_names, field_frames, final_field_results, timesteps, pat
         out_file.close()
 
 
-def show_plots(model_names, data_fields, data_ts, number_ts_to_print, path_plots):
+def show_plots(model_names, data_fields, timesteps, all_component_dependencies, number_ts_to_print, path_plots):
 
     for model_name in model_names:
         # Total component/coupling time
         names = ['component_time', 'coupling_time']
-        total_component_time = data_ts[model_name].Component_time.sum()
-        total_coupling_time = data_ts[model_name].Coupling_time.sum()
+        total_component_time = timesteps[model_name].Component_time.sum()
+        total_coupling_time = timesteps[model_name].Coupling_time.sum()
         total_values = [total_component_time, total_coupling_time]
         plt.figure(figsize=(5, 3))
         plt.bar(names, total_values, width=0.5)
@@ -367,9 +362,9 @@ def show_plots(model_names, data_fields, data_ts, number_ts_to_print, path_plots
         plt.title(model_name)
         plt.savefig(path_plots + model_name + '.png')
 
-        number_ts_to_print = min(number_ts_to_print, data_ts[model_name].shape[0])
+        number_ts_to_print = min(number_ts_to_print, timesteps[model_name].shape[0])
 
-        data_to_print = data_ts[model_name].iloc[:number_ts_to_print, :]
+        data_to_print = timesteps[model_name].iloc[:number_ts_to_print, :]
 
         # Set plots width automatically depending on the number of timesteps to be printed
         plot_width = max(number_ts_to_print//5, 4)
@@ -386,6 +381,26 @@ def show_plots(model_names, data_fields, data_ts, number_ts_to_print, path_plots
         plt.ylabel("time (s)")
         plt.savefig(path_plots + model_name + '_coupling_steps.png')
 
+        # Plot component dependencies
+
+
+
+def get_component_dependencies(model_names, field_frames, final_field_results, all_component_dependencies):
+    for component in model_names:
+        component_dependencies = {}
+        for other_component in model_names:
+            if component != other_component:
+                fields = field_frames[component][field_frames[component].Destination == other_component]
+                fields_id = fields.Field_id
+                df = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)]
+                mpi_put_time = df.MPI_put.sum()
+                mpi_get_time = df.MPI_get.sum()
+                interp_time = df.Interpolation.sum()
+                total_time = mpi_put_time + mpi_get_time + interp_time
+                print("Component", component, "has an overhead of", total_time, "seconds", "due to coupling with", other_component)
+                frame = {'Interpolation_time': interp_time, 'MPI_put_time': mpi_put_time, 'MPI_get_time': mpi_get_time}
+                component_dependencies[other_component] = pd.DataFrame(frame, index=[0])
+        all_component_dependencies[component] = component_dependencies
 
 # Run
 start = time.time()
