@@ -19,7 +19,7 @@ def main():
     number_ts_to_print = 8
 
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    number_of_init_ts_to_ignore = 3
+    number_of_init_ts_to_ignore = 1
     number_of_end_ts_to_ignore = 0
 
     # Create directories where outputs will be stored. Skip if already exist.
@@ -90,12 +90,15 @@ def main():
 
         # Remove bad timesteps (init and end)
         if (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore) > 0:
-            master_data, number_of_ts, number_of_coupling_op, base_times[model_name], timesteps[model_name] = \
+            master_data, number_of_ts, number_of_coupling_op, base_times[model_name] = \
                 delete_irregular_ts(master_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, 1)
             data, *_ = delete_irregular_ts(data, model_name, number_of_init_ts_to_ignore,
                                            number_of_end_ts_to_ignore, num_files)
         else:
             base_times[model_name] = float(master_head.iloc[0][1])
+
+        timesteps[model_name] = get_timesteps(master_data, base_times[model_name], number_of_init_ts_to_ignore,
+                                              number_of_end_ts_to_ignore, number_of_ts)
 
         # Check that there is still data after removing the init and end timesteps
         if master_data.empty:
@@ -181,10 +184,6 @@ def main():
         total_interp = final_field_results[component].Interpolation.sum()
         total_mpi = final_field_results[component].MPI_put.sum() + final_field_results[component].MPI_get.sum()
 
-        # Check results
-        #check_results(component, master_data_frames[component],
-        #              total_mpi, timesteps[component])
-
     # Find dependencies between components
     get_component_dependencies(model_names, field_frames, final_field_results, all_component_dependencies, total_dependencies)
 
@@ -193,6 +192,9 @@ def main():
 
     # Create plots
     show_plots(model_names, final_field_results, timesteps, total_dependencies, number_ts_to_print, path_plots)
+
+    # Check results
+    check_results(model_names, master_data_frames, final_field_results, timesteps, base_times)
 
     print("Exiting main()")
     return 0
@@ -224,13 +226,11 @@ def prepare_dataframe(data_in):
 
 def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, num_files):
 
-    idx = []
-
+    # TODO If the first_coupling_op or last_coupling_op are irregular the number of timesteps will be incorrect
     first_coupling_op = in_data.iloc[0][:-1]
     first_coupling_op_mk = (in_data.Field == first_coupling_op.Field) & \
                                   (in_data.Order == first_coupling_op.Order) & \
                                   (in_data.Action == first_coupling_op.Action)
-    # TODO If the first_coupling_op is irregular the number of timesteps will be incorrect
     number_of_ts = (first_coupling_op_mk.sum() // num_files) - (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore)
 
     if number_of_init_ts_to_ignore + number_of_end_ts_to_ignore > number_of_ts:
@@ -243,52 +243,50 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
 
     # Create a mask to filter the data
     number_of_coupling_op = in_data.shape[0] // num_files
-    coupling_op_to_ignore = pd.Series(False, index=['%d' % x for x in range(number_of_coupling_op)])
+    coupling_op_to_keep = pd.Series(False, index=['%i' % x for x in range(number_of_coupling_op)])
 
     # If no end ts to ignore, take data until the end
     if number_of_end_ts_to_ignore == 0:
-        coupling_op_to_ignore[idx_first_coupling_op[number_of_init_ts_to_ignore]:] = True
+        coupling_op_to_keep[idx_first_coupling_op[number_of_init_ts_to_ignore]:] = True
     else:
-        coupling_op_to_ignore[idx_first_coupling_op[number_of_init_ts_to_ignore]:
-                              idx_first_coupling_op[-number_of_end_ts_to_ignore]] = True
+        coupling_op_to_keep[idx_first_coupling_op[number_of_init_ts_to_ignore]:
+                            idx_first_coupling_op[-number_of_end_ts_to_ignore]] = True
 
     # All coupling timesteps must be regular
-    coupling_op_to_ignore = pd.concat([coupling_op_to_ignore] * num_files)
+    coupling_op_to_keep = pd.concat([coupling_op_to_keep] * num_files)
 
     # Get the time of the last coupling operation ignored and use it as component base time
     base_time = in_data.iloc[idx_first_coupling_op[number_of_init_ts_to_ignore] - 1].Time
 
     # Keep only valid timesteps
-    new_data = in_data.iloc[in_data.index[coupling_op_to_ignore]]
+    new_data = in_data.iloc[in_data.index[coupling_op_to_keep]]
+    return new_data, number_of_ts, number_of_coupling_op, base_time
 
-    # Get timesteps (should be in a different function) TODO
-    first_coupling_op_mk = (new_data.Field == first_coupling_op.Field) & \
-                           (new_data.Order == first_coupling_op.Order) & \
-                           (new_data.Action == first_coupling_op.Action)
-    idx_first_coupling_op = first_coupling_op_mk.index[first_coupling_op_mk]
-    last_coupling_op = in_data.iloc[-1][:-1]
-    last_coupling_op_mk = (new_data.Field == last_coupling_op.Field) & \
-                          (new_data.Order == last_coupling_op.Order) & \
-                          (new_data.Action == last_coupling_op.Action)
 
-    coupling_timesteps = new_data[last_coupling_op_mk].Time - new_data[first_coupling_op_mk].Time.values
-    a = new_data[last_coupling_op_mk].Time
+def get_timesteps(data, base_time, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, number_of_ts):
+
+    first_coupling_op = data.iloc[0]
+    first_coupling_op_mk = (data.Field == first_coupling_op.Field) & \
+                           (data.Order == first_coupling_op.Order) & \
+                           (data.Action == first_coupling_op.Action)
+
+    last_coupling_op = data.iloc[-1]
+    last_coupling_op_mk = (data.Field == last_coupling_op.Field) & \
+                          (data.Order == last_coupling_op.Order) & \
+                          (data.Action == last_coupling_op.Action)
+
+    coupling_timesteps = data[last_coupling_op_mk].Time - data[first_coupling_op_mk].Time.values
+    a = data[last_coupling_op_mk].Time
     a = a.shift(1)
     a.iloc[0] = base_time
-    component_timesteps = new_data[first_coupling_op_mk].Time - a.values
+    component_timesteps = data[first_coupling_op_mk].Time - a.values
     frame = {'Component_time': component_timesteps.values, 'Coupling_time': coupling_timesteps.values}
 
-    # Calculate the indexes for the result. It should match with the corresponding timestep number.
-    tmp = number_of_init_ts_to_ignore
-    for i in range(number_of_ts):
-        idx.append(tmp)
-        tmp += 1
-    # TODO this is not professional xd
-    try:
-        timesteps = pd.DataFrame(frame, index=[idx])
-    except:
-        timesteps = pd.DataFrame(frame)
-    return new_data, number_of_ts, number_of_coupling_op, base_time, timesteps
+    # Create timesteps dataframe. Index used as timestep number identifier.
+    timesteps = pd.DataFrame(frame, index=['%i' % idx for idx in range(number_of_init_ts_to_ignore,
+                             number_of_ts + 1 - number_of_end_ts_to_ignore)])
+
+    return timesteps
 
 
 def get_coupling_interchanges(field_frames, model_names):
@@ -304,22 +302,27 @@ def get_coupling_interchanges(field_frames, model_names):
         field_frames[name] = fields_origin_destiny[model_mk]
 
 
-def check_results(model_name, data, total_fields_time, timesteps):
-    out_oasis = 0.0
-    in_oasis = 0.0
-    prev = data.iloc[0][:]
-    for i in range(1, data.shape[0]):
-        actual = data.iloc[i][:]
-        if (prev.Order == "After") & (actual.Order == "Before"):
-            out_oasis += actual.Time - prev.Time
-        else:
-            in_oasis += actual.Time - prev.Time
-        prev = actual
-    tmp = out_oasis - timesteps.Component_time.sum()
-    print(model_name, "total time out of Oasis (this includes component_ts) =", out_oasis)
-    print("Total time inside Oasis (this includes coupling_ts) =", in_oasis)
-    print("Total time out of Oasis - total_component_ts == total_coupling_ts - total_fields_time")
-    print(tmp, " == ", timesteps.Coupling_time.sum() - total_fields_time, "\n")
+def get_component_dependencies(model_names, field_frames, final_field_results, all_component_dependencies, total_dependencies):
+    for component in model_names:
+        other_components = [x for x in model_names if not x in component]
+        frames = []
+        total_value = {}
+        for to_component in other_components:
+            fields = field_frames[component][field_frames[component].Destination == to_component]
+            fields_id = fields.Field_id
+            df = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)]
+            mpi_put_time = df.MPI_put.sum()
+            mpi_get_time = df.MPI_get.sum()
+            interp_time = df.Interpolation.sum()
+            total_time = mpi_put_time + mpi_get_time + interp_time
+            print("Component", component, "has an overhead of", total_time, "seconds", "due to coupling with", to_component)
+            frame = {'Interpolation_time': interp_time, 'MPI_put_time': mpi_put_time, 'MPI_get_time': mpi_get_time}
+            df2 = pd.DataFrame(frame, index=[to_component])
+            frames.append(df2)
+            total_value[to_component] = total_time
+        all_component_dependencies[component] = pd.concat(frames)
+        total_dependencies[component] = total_value
+    print("\n")
 
 
 def write_results(model_names, field_frames, final_field_results, timesteps, all_component_dependencies, path_csv):
@@ -352,7 +355,7 @@ def write_results(model_names, field_frames, final_field_results, timesteps, all
         out_file.write("\n-------------------------\n\n")
 
         # Write the component dependencies
-        out_file.write(component + "dependencies:\n\n")
+        out_file.write(component + " dependencies:\n\n")
         all_component_dependencies[component].to_csv(out_file, mode='a')
 
         out_file.close()
@@ -399,26 +402,28 @@ def show_plots(model_names, data_fields, timesteps, total_dependencies, number_t
         plt.savefig(path_plots + model_name + '_dependencies.png')
 
 
-def get_component_dependencies(model_names, field_frames, final_field_results, all_component_dependencies, total_dependencies):
+def check_results(model_names, data, final_field_results, timesteps, base_times):
+
     for component in model_names:
-        other_components = [x for x in model_names if not x in component]
-        frames = []
-        total_value = {}
-        for to_component in other_components:
-            fields = field_frames[component][field_frames[component].Destination == to_component]
-            fields_id = fields.Field_id
-            df = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)]
-            mpi_put_time = df.MPI_put.sum()
-            mpi_get_time = df.MPI_get.sum()
-            interp_time = df.Interpolation.sum()
-            total_time = mpi_put_time + mpi_get_time + interp_time
-            print("Component", component, "has an overhead of", total_time, "seconds", "due to coupling with", to_component)
-            frame = {'Interpolation_time': interp_time, 'MPI_put_time': mpi_put_time, 'MPI_get_time': mpi_get_time}
-            df2 = pd.DataFrame(frame, index=[to_component])
-            frames.append(df2)
-            total_value[to_component] = total_time
-        all_component_dependencies[component] = pd.concat(frames)
-        total_dependencies[component] = total_value
+        data_before = data[component][data[component].Order == "Before"]
+        data_after = data[component][data[component].Order == "After"]
+
+        time_in_oasis = data_after.Time.sum() - data_before.Time.sum()
+
+        data_after = data_after.shift(1)
+        data_after.iloc[0] = base_times[component]
+
+        time_out_oasis = data_before.Time.sum() - data_after.Time.sum()
+
+        total_fields_time = final_field_results[component].Interpolation.sum() + \
+                            final_field_results[component].MPI_put.sum() + \
+                            final_field_results[component].MPI_get.sum()
+
+        print(component, "total time out of Oasis (this includes component_ts) =", time_out_oasis)
+        print("Total time inside Oasis (this includes coupling_ts) =", time_in_oasis)
+        print("Total time out of Oasis - total_component_ts == total_coupling_ts - total_fields_time")
+        print(time_out_oasis - timesteps[component].Component_time.sum(), " == ",
+              timesteps[component].Coupling_time.sum() - total_fields_time, "\n")
 
 
 # Run
