@@ -7,7 +7,7 @@ import glob, os, csv, time
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    data_path = "./../data/IFS_NEMO/"
+    data_path = "./../data/IFS_NEMO_TM5/"
     path_csv = './csv_results/'
     path_plots = './plots/'
 
@@ -16,11 +16,12 @@ def main():
     use_master_only = True
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
-    number_ts_to_print = 8
+    # If number_ts_to_print is -1 all ts will be shown
+    number_ts_to_print = 64
 
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    number_of_init_ts_to_ignore = 1
-    number_of_end_ts_to_ignore = 0
+    number_of_init_ts_to_ignore = 2
+    number_of_end_ts_to_ignore = 1
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -282,8 +283,8 @@ def get_timesteps(data, base_time, number_of_init_ts_to_ignore, number_of_end_ts
     component_timesteps = data[first_coupling_op_mk].Time - a.values
     frame = {'Component_time': component_timesteps.values, 'Coupling_time': coupling_timesteps.values}
 
-    # Create timesteps dataframe. Index used as timestep number identifier.
-    timesteps = pd.DataFrame(frame, index=['%i' % idx for idx in range(number_of_init_ts_to_ignore,
+    # Create timesteps dataframe. Index used as timestep number identifier. TODO buuuuuuuuuuugs!!!!
+    timesteps = pd.DataFrame(frame, index=['%i' % idx for idx in range(number_of_init_ts_to_ignore - 1,
                              number_of_ts + 1 - number_of_end_ts_to_ignore)])
 
     return timesteps
@@ -315,8 +316,9 @@ def get_component_dependencies(model_names, field_frames, final_field_results, a
             mpi_get_time = df.MPI_get.sum()
             interp_time = df.Interpolation.sum()
             total_time = mpi_put_time + mpi_get_time + interp_time
-            print("Component", component, "has an overhead of", total_time, "seconds", "due to coupling with", to_component)
-            frame = {'Interpolation_time': interp_time, 'MPI_put_time': mpi_put_time, 'MPI_get_time': mpi_get_time}
+            print("Component %s has an overhead of %.3f seconds due to coupling with %s"
+                  % (component, total_time, to_component))
+            frame = {'Interpolation': interp_time, 'MPI_put': mpi_put_time, 'MPI_get': mpi_get_time}
             df2 = pd.DataFrame(frame, index=[to_component])
             frames.append(df2)
             total_value[to_component] = total_time
@@ -355,7 +357,7 @@ def write_results(model_names, field_frames, final_field_results, timesteps, all
         out_file.write("\n-------------------------\n\n")
 
         # Write the component dependencies
-        out_file.write(component + " dependencies:\n\n")
+        out_file.write(component + " dependencies: (in seconds)\n\n")
         all_component_dependencies[component].to_csv(out_file, mode='a')
 
         out_file.close()
@@ -369,37 +371,43 @@ def show_plots(model_names, data_fields, timesteps, total_dependencies, number_t
         total_component_time = timesteps[model_name].Component_time.sum()
         total_coupling_time = timesteps[model_name].Coupling_time.sum()
         total_values = [total_component_time, total_coupling_time]
-        plt.figure(figsize=(5, 3))
-        plt.bar(names, total_values, width=0.5)
-        plt.ylabel('time (s)')
-        plt.title(model_name)
-        plt.savefig(path_plots + model_name + '.png')
+        fig1, ax1 = plt.subplots()
+        fig1.set_figwidth(4)
+        fig1.set_figheight(3)
+        ax1.bar(names, total_values, width=0.5)
+        ax1.set_ylabel('time (s)')
+        ax1.set_title(model_name)
+        fig1.savefig(path_plots + model_name + '.png')
 
-        number_ts_to_print = min(number_ts_to_print, timesteps[model_name].shape[0])
+        if number_ts_to_print != 0:
+            if number_ts_to_print < 0:
+                number_ts_to_print = timesteps[model_name].shape[0]
+            else:
+                number_ts_to_print = min(number_ts_to_print, timesteps[model_name].shape[0])
 
-        data_to_print = timesteps[model_name].iloc[:number_ts_to_print, :]
+            data_to_print = timesteps[model_name].iloc[:number_ts_to_print, :]
 
-        # Set plots width automatically depending on the number of timesteps to be printed
-        plot_width = max(number_ts_to_print//5, 4)
+            # Set plots width automatically depending on the number of timesteps to be printed
+            plot_width = max(number_ts_to_print/5, 4.0)
 
-        # Plot component timesteps
-        plt.figure(figsize=(plot_width, 3))
-        data_to_print.plot(kind='bar', y='Component_time', legend=False, title='Component_timesteps')
-        plt.ylabel("time (s)")
-        plt.savefig(path_plots + model_name + '_timesteps.png')
+            # Plot component timesteps
+            fig2, ax2 = plt.subplots()
+            fig2.set_figwidth(plot_width)
+            fig2.set_figheight(3)
+            data_to_print.plot(ax=ax2, kind='bar', y='Component_time', legend=False, title='Component_timesteps')
+            ax2.set_ylabel("time (s)")
+            fig2.savefig(path_plots + model_name + '_timesteps.png')
 
-        # Plot coupling timesteps
-        plt.figure(figsize=(plot_width, 3))
-        data_to_print.plot(kind='bar', y='Coupling_time', legend=False, title='Coupling_timesteps', color='r')
-        plt.ylabel("time (s)")
-        plt.savefig(path_plots + model_name + '_coupling_steps.png')
+            # Plot coupling timesteps. Reuse previous Axes
+            ax2.clear()
+            data_to_print.plot(ax=ax2, kind='bar', y='Coupling_time', legend=False, title='Coupling_timesteps', color='r')
+            plt.savefig(path_plots + model_name + '_coupling_steps.png')
 
         # Plot component dependencies
+        ax1.clear()
         component_dependencies = total_dependencies[model_name]
-        plt.figure(figsize=(plot_width, 3))
-        plt.bar(*zip(*component_dependencies.items()))
-        plt.ylabel("time (s)")
-        plt.savefig(path_plots + model_name + '_dependencies.png')
+        ax1.bar(*zip(*component_dependencies.items()), color='r')
+        fig1.savefig(path_plots + model_name + '_dependencies.png')
 
 
 def check_results(model_names, data, final_field_results, timesteps, base_times):
