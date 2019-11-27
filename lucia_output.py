@@ -20,8 +20,8 @@ def main():
     number_ts_to_print = 64
 
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    number_of_init_ts_to_ignore = 2
-    number_of_end_ts_to_ignore = 1
+    number_of_init_ts_to_ignore = 0
+    number_of_end_ts_to_ignore = 0
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -90,12 +90,11 @@ def main():
         model_name = master_head.iloc[1][1]
 
         # Remove bad timesteps (init and end)
-        if (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore) > 0:
-            master_data, number_of_ts, number_of_coupling_op, base_times[model_name] = \
-                delete_irregular_ts(master_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, 1)
-            data, *_ = delete_irregular_ts(data, model_name, number_of_init_ts_to_ignore,
-                                           number_of_end_ts_to_ignore, num_files)
-        else:
+        master_data, number_of_ts, base_times[model_name] = \
+            delete_irregular_ts(master_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, 1)
+        data, *_ = delete_irregular_ts(data, model_name, number_of_init_ts_to_ignore,
+                                       number_of_end_ts_to_ignore, num_files)
+        if (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore) == 0:
             base_times[model_name] = float(master_head.iloc[0][1])
 
         timesteps[model_name] = get_timesteps(master_data, base_times[model_name], number_of_init_ts_to_ignore,
@@ -227,12 +226,13 @@ def prepare_dataframe(data_in):
 
 def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, num_files):
 
-    # TODO If the first_coupling_op or last_coupling_op are irregular the number of timesteps will be incorrect
-    first_coupling_op = in_data.iloc[0][:-1]
+    # TODO If the first_coupling_op is irregular the number of timesteps will be incorrect
+    first_coupling_op = in_data.iloc[0]
     first_coupling_op_mk = (in_data.Field == first_coupling_op.Field) & \
-                                  (in_data.Order == first_coupling_op.Order) & \
-                                  (in_data.Action == first_coupling_op.Action)
-    number_of_ts = (first_coupling_op_mk.sum() // num_files) - (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore)
+                           (in_data.Order == first_coupling_op.Order) & \
+                           (in_data.Action == first_coupling_op.Action)
+
+    number_of_ts = (first_coupling_op_mk.sum() // num_files)
 
     if number_of_init_ts_to_ignore + number_of_end_ts_to_ignore > number_of_ts:
         print("Error! In component", model_name, ", the number of timesteps to ignore is greater "
@@ -261,7 +261,7 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
 
     # Keep only valid timesteps
     new_data = in_data.iloc[in_data.index[coupling_op_to_keep]]
-    return new_data, number_of_ts, number_of_coupling_op, base_time
+    return new_data, number_of_ts, base_time
 
 
 def get_timesteps(data, base_time, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, number_of_ts):
@@ -284,8 +284,8 @@ def get_timesteps(data, base_time, number_of_init_ts_to_ignore, number_of_end_ts
     frame = {'Component_time': component_timesteps.values, 'Coupling_time': coupling_timesteps.values}
 
     # Create timesteps dataframe. Index used as timestep number identifier. TODO buuuuuuuuuuugs!!!!
-    timesteps = pd.DataFrame(frame, index=['%i' % idx for idx in range(number_of_init_ts_to_ignore - 1,
-                             number_of_ts + 1 - number_of_end_ts_to_ignore)])
+    timesteps = pd.DataFrame(frame, index=['%i' % idx for idx in range(number_of_init_ts_to_ignore,
+                             number_of_ts - number_of_end_ts_to_ignore)])
 
     return timesteps
 
@@ -342,7 +342,7 @@ def write_results(model_names, field_frames, final_field_results, timesteps, all
         # Write the coupling time of each field
         out_file.write("Time in interpolation or MPI per Field:\n\n")
         final_field_results[component].to_csv(out_file, mode='a', index=False)
-        out_file.write("\nSum (interpo MPI Total):\n")
+        out_file.write("\nSum (interpo, MPI_put, MPI_get, Total):\n")
         total_interpo = final_field_results[component].Interpolation.sum()
         total_MPI_put = final_field_results[component].MPI_put.sum()
         total_MPI_get = final_field_results[component].MPI_get.sum()
