@@ -17,23 +17,31 @@ Infomration given for each component:
 
 **CSV:**
 
-*  Fieds used by the component (Origin component, Operation, Field_id, Fields, Destination component) 
+*  Fieds used by the component 
+
+(Origin component, Operation, Field_id, Fields, Destination component) 
 
 ctm5mp, RC, 9, C_LNSP, ATMIFS
-*  Time spent in the coupling of each field (Field_id, Interpolation, MPI_put, MPI_get, Total)
+*  Time spent in the coupling of each field
+
+(Field_id, Interpolation, MPI_put, MPI_get, Total)
 
 6, 0.2429, 0.0312, 0.0, 0.2742
 
 7, 0.2262, 0.0275, 0.0, 0.2537
 *  The sum of the above
-*  Time of each timestep (timestep_number, computing_time, coupling_time)
+*  Time of each timestep
+
+(timestep_number, computing_time, coupling_time)
 
 1, 209.9377, 14.6301
 
 2, 23.16905, 14.1167
 
 3, 23.17115, 14.0194
-*  Overhead due to other components (Interpolation, MPI_put, MPI_get)
+*  Overhead due to other components
+
+(Interpolation, MPI_put, MPI_get)
 
 RNFMAP, 0.0, 0.0, 0.0
 
