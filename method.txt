@@ -1,0 +1,96 @@
+Parameters:
+
+data_path: path to the directory with the data (lucia.??.*).
+path_csv: path where the csv results will be stored
+path_plots: path where the plots will be stored
+
+use_master_only: Chose if the time spent in each field will be
+considering only the master process (lucia.??.000000) or by averaging all MPI processes.
+
+number_of_ts_to_print: Number of time steps that will be printed on the timesteps and coupling steps plots.
+
+number_of_init_ts_to_ignore: Number of the first timesteps (component and coupling)
+that are dropped from the data.
+number_of_end_ts_to_ignore: Number of the final timesteps (component and coupling)
+that are dropped from the data.
+
+
+main variables:
+
+model_names: list with the name of the components
+
+dictionaries use the component name as key
+
+field_frames: dictionary with information about the fields.
+(Origin, Operation, Field_id, Fields, Destination)
+
+all_data_frames: dictionary with the slaves data read concatenated.
+(Field, Order, Action, Time)
+
+master_data_frames: dictionary with the master data read
+(Field, Order, Action, Time)
+
+timesteps: dictionary with the component and the coupling time by step.
+(Component_time, Coupling_time)
+
+number_of_files: dictionary with the number of files stored in all_data_frames
+per each component (which match the number of MPI slave processes).
+
+base_times: dictionary with the time to use as base for the master processs.
+Received from delete_irregular_ts and used in get_timesteps.
+
+final_field_results: dictionary with the time spent in each field.
+(Field__id, Interpolation, MPI_put, MPI_get, Total)
+
+all_component_dependencies: dictionary with detailed dependencies with other components.
+(Interpolation, MPI_put, MPI_get)
+
+total_dependencies: dictionaries with the total time by component dependencies.
+Comp1 => (Comp2, Comp3)
+Comp2 => (Comp1, Comp3)
+...
+
+
+Functions:
+
+delete_irregular_ts()
+It uses all processes
+in: data, model_name, number_of_init_ts_to_ignore, num_of_end_ts_to_ignore, num_files
+out: new_data, number_of_ts, base_time
+method:
+    1. Filter data with the first coupling op
+    2. get number of coupling_op per file
+    3. get indexes of the first coupling op
+    4. create a Series and set to False the data to be removed
+    5. get the base time
+    6. update data with the Series
+
+get_timesteps()
+It only uses the master
+in: data, base_time, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, number_of_ts
+out: dataframe with the component and coupling time by step
+method:
+    1. filter data with the first and last coupling op
+    2. subtract the values to get the coupling_ts time
+    3. shift the last_coupling_op mask to add the base_time and remove the last coupling op
+    4. subtract again the values to get the component_ts time
+    5. create a df with both data and with the corresponding index
+
+field information:
+It uses all processes
+out: Time in Interpolation, MPI_put, MPI_get, Total per each field of each component
+    1. Check if use_master_only is True or note
+    2. For each field_id
+        2.1 Filter the data by each filed
+        2.2 Create masks for is_interpolation, is_mpi_put, is_mpi_get, is_before
+        2.3 Get data of interpolation, MPI_put and MPI_get (Before and After)
+        2.4 time_interpolation is the sum of (all After values - all Before values) / number of MPI processes
+        2.5 Same for MPI_put and MPI_get
+    3. Save data of all fields to Dataframe final_field_results
+
+check_results()
+out: print some data to evaluate possible errors
+    1. time_in_oasis = (sum of all After times) - (sum of all Before times).
+    2. time_out_oasis = (sum of all Before times) - (sum of all After times).
+       This is component_ts + total time between consecutive coupling op
+    3. Print some results.
