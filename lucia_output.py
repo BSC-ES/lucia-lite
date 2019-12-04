@@ -160,9 +160,6 @@ def main():
 
         field_data = []
 
-        total_interp = 0.0
-        total_mpi = 0.0
-
         # iterate for every field
         for field in fields_id:
             # Get data from a single field and store it on data_field.
@@ -286,17 +283,15 @@ def get_timesteps(data, base_time, number_of_init_ts_to_ignore, number_of_end_ts
                            (data.Order == first_coupling_op.Order) & \
                            (data.Action == first_coupling_op.Action)
 
-    last_coupling_op = data.iloc[-1]
-    last_coupling_op_mk = (data.Field == last_coupling_op.Field) & \
-                          (data.Order == last_coupling_op.Order) & \
-                          (data.Action == last_coupling_op.Action)
+    last_coupling_op_mk = first_coupling_op_mk.shift(-1)
+    last_coupling_op_mk.iloc[-1] = True
 
-    coupling_timesteps = data[last_coupling_op_mk].Time - data[first_coupling_op_mk].Time.values
+    coupling_timesteps = data[last_coupling_op_mk].Time.values - data[first_coupling_op_mk].Time.values
     a = data[last_coupling_op_mk].Time
     a = a.shift(1)
     a.iloc[0] = base_time
-    component_timesteps = data[first_coupling_op_mk].Time - a.values
-    frame = {'Component_time': component_timesteps.values, 'Coupling_time': coupling_timesteps.values}
+    component_timesteps = data[first_coupling_op_mk].Time.values - a.values
+    frame = {'Component_time': component_timesteps, 'Coupling_time': coupling_timesteps}
 
     # Create timesteps dataframe. Index used as timestep number identifier.
     timesteps = pd.DataFrame(frame, index=['%i' % idx for idx in range(number_of_init_ts_to_ignore,
