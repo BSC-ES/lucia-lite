@@ -10,7 +10,7 @@ import time
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    exp_cfg = "IFS_NEMO_TM5_test"
+    exp_cfg = "40IFS_24NEMO_TM5"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results/' + exp_cfg + "/"
     path_plots = './plots/' + exp_cfg + "/"
@@ -84,9 +84,8 @@ def main():
         # TODO only for debug purposes
         print(component, "has executed", number_of_ts + number_of_init_ts_to_ignore + number_of_end_ts_to_ignore,
               "timesteps. Only", number_of_ts, "are taken into account")
-
-        timesteps[component] = get_timesteps(data, base_times[component], number_of_init_ts_to_ignore,
-                                             number_of_end_ts_to_ignore, number_of_ts, num_files)
+        if component != "ctm5mp":
+            timesteps[component] = get_timesteps(data, component)
 
         model_names.append(component)
 
@@ -232,7 +231,7 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
     return new_data, number_of_ts, base_time
 
 
-def get_timesteps(data, base_time, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, number_of_ts, num_files):
+def get_timesteps(data, component):
     li = []
     for ts in data.Timestep.unique():
         data_ts = data[data.Timestep == ts]
@@ -250,7 +249,7 @@ def get_timesteps(data, base_time, number_of_init_ts_to_ignore, number_of_end_ts
         last_get_op = is_get.iloc[-1]
         last_get_op_mk = (data_ts.Field == last_get_op.Field) & \
                          (data_ts.Order == last_get_op.Order) & \
-                         (data_ts.Action == last_get_op.Action)
+                             (data_ts.Action == last_get_op.Action)
 
         first_interpo_op = is_interpo.iloc[0]
         first_interpo_op_mk = (data_ts.Field == first_interpo_op.Field) & \
@@ -335,14 +334,15 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_file.write("\n-------------------------\n\n")
 
         # Write the time of each timestep of the component
-        out_file.write("Timesteps:\n\n")
-        out_file.write("timestep, MPI_get, component_ts, interpo + MPI_put\n")
-        timesteps[component].to_csv(out_file, mode='a')
-        out_file.write("\n SUM: MPI_get, component_ts, interpo\n")
-        out_file.write(str(timesteps[component].MPI_get.sum()) + ", " +
-                       str(timesteps[component].component_ts.sum()) + ", " +
-                       str(timesteps[component].interpo.sum()))
-        out_file.write("\n-------------------------\n\n")
+        if component != "ctm5mp":
+            out_file.write("Timesteps:\n\n")
+            out_file.write("timestep, MPI_get, component_ts, interpo + MPI_put\n")
+            timesteps[component].to_csv(out_file, mode='a')
+            out_file.write("\n SUM: MPI_get, component_ts, interpo\n")
+            out_file.write(str(timesteps[component].MPI_get.sum()) + ", " +
+                           str(timesteps[component].component_ts.sum()) + ", " +
+                           str(timesteps[component].interpo.sum()))
+            out_file.write("\n-------------------------\n\n")
 
         # Write the component dependencies
         out_file.write(component + " dependencies: (in seconds)\n\n")
@@ -372,7 +372,7 @@ def show_plots(model_names, data_fields, total_execution_time, total_dependencie
         ax1.set_title(component)
         fig1.savefig(path_plots + component + '.png')
 
-        if number_ts_to_print != 0:
+        if (number_ts_to_print != 0) and (component != "ctm5mp"):
             if number_ts_to_print < 0:
                 number_ts_to_print = timesteps[component].shape[0]
             else:
@@ -415,7 +415,7 @@ def show_plots(model_names, data_fields, total_execution_time, total_dependencie
 
     # Save timeline
     ax4.set_xlabel("time (s)")
-    fig4.savefig(path_plots + 'timeline.png', dpi=300)
+    fig4.savefig(path_plots + 'timeline.png', dpi=900)
 
 
 def check_results(model_names, data, final_field_results, timesteps, base_times):
