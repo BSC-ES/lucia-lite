@@ -1,16 +1,15 @@
 import pandas as pd
 import matplotlib.pyplot as plt
-import numpy as np
 import glob
 import os
-import csv
 import time
+from pympler import asizeof    # It can be ued to profile memory usage
 
 
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    exp_cfg = "40IFS_24NEMO_TM5"
+    exp_cfg = "only_to_test"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results/' + exp_cfg + "/"
     path_plots = './plots/' + exp_cfg + "/"
@@ -18,6 +17,7 @@ def main():
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
     # If number_ts_to_print is -1 all ts will be shown
     number_ts_to_print = 64
+
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
     number_of_init_ts_to_ignore = 20
     number_of_end_ts_to_ignore = 5
@@ -42,20 +42,9 @@ def main():
 
     # Read files and store data into pandas dataframes
     for component_number in range(1, number_of_components + 1):
-        list_of_slaves_data = []
-        number = f"{component_number:02d}"
-        input_files = glob.glob(data_path + "lucia." + number + ".*")
-        num_files = len(input_files)
-        for file_name in input_files:
-            df = pd.read_csv(file_name,
-                             names=["Balance", "Timestep", "Field", "Order", "Action", "Time", "Extra"],
-                             delim_whitespace=True,
-                             dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
-                                    'Time': str, 'Extra': float}).iloc[:, 1:]
-            list_of_slaves_data.append(df)
 
-        # Concat the data from all MPI slave processes.
-        data_df = pd.concat(list_of_slaves_data, axis=0, ignore_index=True)
+        # Read data form lucia files
+        data_df, num_files = read_data(component_number, data_path)
 
         # Remove blank spaces, join MPI get and MPI put cols. Separate headers from data.
         component, base_time, fields, data = prepare_dataframe(data_df)
@@ -111,7 +100,6 @@ def main():
     # (all occurrences on the same file) and average the result (Res).
     # Compute the average of the result (Res) coming from all the
     # files of the same component
-
     for component in model_names:
 
         data = all_data_frames[component].reset_index(drop=True)
@@ -131,17 +119,14 @@ def main():
             is_mpi_put = data_field.Action == 'MPI_put'
             is_mpi_get = data_field.Action == 'MPI_get'
             is_before = data_field.Order == 'Before'
-            interp_ini = data_field[is_interp & is_before]
-            interp_end = data_field[is_interp & ~is_before]
-            mpi_put_ini = data_field[is_mpi_put & is_before]
-            mpi_put_end = data_field[is_mpi_put & ~is_before]
-            mpi_get_ini = data_field[is_mpi_get & is_before]
-            mpi_get_end = data_field[is_mpi_get & ~is_before]
 
             # Compute time spent, update totals and save to list field_data
-            time_interp = (interp_end.Time.sum() - interp_ini.Time.sum()) / number_of_files[component]
-            time_mpi_put = (mpi_put_end.Time.sum() - mpi_put_ini.Time.sum()) / number_of_files[component]
-            time_mpi_get = (mpi_get_end.Time.sum() - mpi_get_ini.Time.sum()) / number_of_files[component]
+            time_interp = (data_field[is_interp & ~is_before].Time.values.sum() -
+                           data_field[is_interp & is_before].Time.values.sum()) / number_of_files[component]
+            time_mpi_put = (data_field[is_mpi_put & ~is_before].Time.values.sum() -
+                            data_field[is_mpi_put & is_before].Time.values.sum()) / number_of_files[component]
+            time_mpi_get = (data_field[is_mpi_get & ~is_before].Time.values.sum() -
+                            data_field[is_mpi_get & is_before].Time.values.sum()) / number_of_files[component]
 
             # Save results on field_data
             field_time = time_interp + time_mpi_get + time_mpi_put
@@ -150,9 +135,6 @@ def main():
         # Create and save results to a DataFrame
         final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "Interpolation", "MPI_put",
                                                                            "MPI_get", "Total"])
-
-        total_interp = final_field_results[component].Interpolation.sum()
-        total_mpi = final_field_results[component].MPI_put.sum() + final_field_results[component].MPI_get.sum()
 
     # Find dependencies between components
     get_component_dependencies(model_names, field_frames, final_field_results,
@@ -166,10 +148,28 @@ def main():
                total_dependencies, timesteps, number_ts_to_print, path_plots)
 
     # Check results
-    #check_results(model_names, all_data_frames, final_field_results, timesteps, base_times)
+    # check_results(model_names, all_data_frames, final_field_results, timesteps, base_times)
 
-    print("Exiting main()")
     return 0
+
+
+def read_data(component_number, data_path):
+    list_of_slaves_data = []
+    number = f"{component_number:02d}"
+    input_files = glob.glob(data_path + "lucia." + number + ".*")
+    num_files = len(input_files)
+    for file_name in input_files:
+        df = pd.read_csv(file_name,
+                         names=["Balance", "Timestep", "Field", "Order", "Action", "Time", "Extra"],
+                         delim_whitespace=True,
+                         dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
+                                'Time': str, 'Extra': float}).iloc[:, 1:]
+        list_of_slaves_data.append(df)
+
+    # Concat the data from all MPI slave processes.
+    data_df = pd.concat(list_of_slaves_data, axis=0, ignore_index=True)
+
+    return data_df, num_files
 
 
 def prepare_dataframe(data_in):
@@ -233,6 +233,8 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
 
 def get_timesteps(data, component):
     li = []
+    lminmax = []
+    lstd = []
     for ts in data.Timestep.unique():
         data_ts = data[data.Timestep == ts]
 
@@ -267,6 +269,11 @@ def get_timesteps(data, component):
 
         # TODO: Here is is also possible to get he component unbalance!!
         li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
+        lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
+        lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
+        print(lstd)
+        print(lminmax)
+
     # Create timesteps dataframe. Index used as timestep number identifier.
     timesteps = pd.DataFrame(li, columns=["Timestep", "MPI_get", "component_ts", "interpo"])
 
