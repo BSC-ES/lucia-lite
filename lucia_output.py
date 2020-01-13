@@ -9,10 +9,14 @@ from pympler import asizeof    # It can be ued to profile memory usage
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    exp_cfg = "only_to_test"
+    exp_cfg = "10IFS_5NEMO"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results/' + exp_cfg + "/"
     path_plots = './plots/' + exp_cfg + "/"
+    if ~os.path.exists(data_path):
+        print("No input data provided. Check data path and exp_cfg variable")
+        return 0
+    print(exp_cfg)
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
     # If number_ts_to_print is -1 all ts will be shown
@@ -55,10 +59,10 @@ def main():
 
         base_times[component] = base_time
 
-        # Remove bad timesteps (init and end)
+        # Remove init/end timesteps
         data, number_of_ts, base_times[component] = delete_irregular_ts(data, component, number_of_init_ts_to_ignore,
                                                                         number_of_end_ts_to_ignore, base_time, num_files)
-
+        # Care! this is after delete_irrregular_ts
         total_execution_time[component] = data.iloc[-1].Time - base_times[component]
 
         # Check that there is still data after removing the init and end timesteps
@@ -141,7 +145,8 @@ def main():
                                all_component_dependencies, total_dependencies)
 
     # Write to CSV
-    write_results(model_names, field_frames, final_field_results, all_component_dependencies, timesteps, path_csv)
+    write_results(model_names, field_frames, final_field_results, all_component_dependencies,
+                  timesteps, total_execution_time, path_csv)
 
     # Create plots
     show_plots(model_names, final_field_results, total_execution_time,
@@ -149,6 +154,8 @@ def main():
 
     # Check results
     # check_results(model_names, all_data_frames, final_field_results, timesteps, base_times)
+
+    print("Output in \"plots\" and \"csv_results\" directories")
 
     return 0
 
@@ -271,8 +278,6 @@ def get_timesteps(data, component):
         li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
         lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
         lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
-        print(lstd)
-        print(lminmax)
 
     # Create timesteps dataframe. Index used as timestep number identifier.
     timesteps = pd.DataFrame(li, columns=["Timestep", "MPI_get", "component_ts", "interpo"])
@@ -317,8 +322,8 @@ def get_component_dependencies(model_names, field_frames, final_field_results, a
     print("\n")
 
 
-def write_results(model_names, field_frames, final_field_results, all_component_dependencies, timesteps, path_csv):
-
+def write_results(model_names, field_frames, final_field_results, all_component_dependencies, timesteps, total_execution_time, path_csv):
+    total_coupling_cost = 0
     for component in model_names:
         file_out = path_csv + component + '.csv'
 
@@ -329,6 +334,9 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         field_frames[component].to_csv(out_file, mode="a", index=False)
         out_file.write("\n-------------------------\n\n")
 
+        # Write the total execution time
+        out_file.write("Total execution time: " + str(total_execution_time[component]) + "\n\n")
+
         # Write the coupling time of each field
         out_file.write("Time in interpolation or MPI per Field:\n\n")
         final_field_results[component].to_csv(out_file, mode='a', index=False)
@@ -336,6 +344,8 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         total_interpo = final_field_results[component].Interpolation.sum()
         total_MPI_put = final_field_results[component].MPI_put.sum()
         total_MPI_get = final_field_results[component].MPI_get.sum()
+        if component != "RNFMAP":
+            total_coupling_cost += total_MPI_get
         total = total_interpo + total_MPI_put + total_MPI_get
         out_file.write(str(total_interpo) + ',' + str(total_MPI_put) + ',' + str(total_MPI_get) + ',' + str(total))
         out_file.write("\n-------------------------\n\n")
@@ -356,6 +366,11 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         all_component_dependencies[component].to_csv(out_file, mode='a')
 
         out_file.close()
+
+    out_file = open(path_csv + "summary", "w")
+    # Find the coupling cost
+    out_file.write("Total waiting time (MPI_Get): " + str(total_coupling_cost))
+    out_file.close()
 
 
 def show_plots(model_names, data_fields, total_execution_time, total_dependencies, timesteps, number_ts_to_print, path_plots):
@@ -458,5 +473,4 @@ def check_results(model_names, data, final_field_results, timesteps, base_times)
 start = time.time()
 main()
 end = time.time()
-print("Output in \"plots\" and \"csv_results\" directories")
 print("Total time spent (s) : ", end - start)
