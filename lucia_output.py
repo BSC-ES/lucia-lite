@@ -3,19 +3,22 @@ import matplotlib.pyplot as plt
 import glob
 import os
 import time
+import math
 from pympler import asizeof    # It can be ued to profile memory usage
 
 
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    exp_cfg = "10IFS_5NEMO"
+    exp_cfg = "IFS_NEMOp_TM5c_lpjg_test"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results/' + exp_cfg + "/"
     path_plots = './plots/' + exp_cfg + "/"
-    if ~os.path.exists(data_path):
-        print("No input data provided. Check data path and exp_cfg variable")
+
+    if not os.path.exists(data_path):
+        print("No input data provided. Check data path and exp_cfg variable. Current data_path: " + data_path)
         return 0
+
     print(exp_cfg)
 
     # Specify the number of timesteps to be shown in the plots. Long runs can make plots illegible otherwise.
@@ -23,8 +26,8 @@ def main():
     number_ts_to_print = 64
 
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    number_of_init_ts_to_ignore = 20
-    number_of_end_ts_to_ignore = 5
+    ignore_init_ts = 67
+    ignore_end_ts = 40
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -59,11 +62,20 @@ def main():
 
         base_times[component] = base_time
 
+        if component == "ctm5mp":
+            number_of_init_ts_to_ignore = math.ceil(ignore_init_ts/8)
+            number_of_end_ts_to_ignore = math.ceil(ignore_end_ts/8)
+        elif component == "lpjg":
+            number_of_init_ts_to_ignore = math.ceil(ignore_init_ts/32)
+            number_of_end_ts_to_ignore = math.ceil(ignore_end_ts/32)
+        else:
+            number_of_init_ts_to_ignore = ignore_init_ts
+            number_of_end_ts_to_ignore = ignore_end_ts
+
+        print(component, "Removing first ", number_of_init_ts_to_ignore, "and last", number_of_end_ts_to_ignore)
         # Remove init/end timesteps
         data, number_of_ts, base_times[component] = delete_irregular_ts(data, component, number_of_init_ts_to_ignore,
                                                                         number_of_end_ts_to_ignore, base_time, num_files)
-        # Care! this is after delete_irrregular_ts
-        total_execution_time[component] = data.iloc[-1].Time - base_times[component]
 
         # Check that there is still data after removing the init and end timesteps
         if data.empty:
@@ -74,12 +86,14 @@ def main():
                   "timesteps of the simulation for this component. ")
             continue
 
+        # Care! this is after delete_irrregular_ts
+        total_execution_time[component] = data.iloc[-1].Time - base_times[component]
+
         # TODO only for debug purposes
         print(component, "has executed", number_of_ts + number_of_init_ts_to_ignore + number_of_end_ts_to_ignore,
               "timesteps. Only", number_of_ts, "are taken into account")
-        if component != "ctm5mp":
-            timesteps[component] = get_timesteps(data, component)
 
+        timesteps[component] = get_timesteps(data, component)
         model_names.append(component)
 
         # DataFrame to store the Fields. Rename cols
@@ -204,6 +218,8 @@ def prepare_dataframe(data_in):
     data = data_in[~is_head].copy()  # I use a full copy to avoid warning when changing column datatype
     data[["Timestep", "Field"]] = data[["Timestep", "Field"]].astype(int)
     data[["Time"]] = data[["Time"]].astype(float)
+    idx = data[data.Timestep < 0].index
+    data.drop(idx, inplace=True)
     data.reset_index(drop=True, inplace=True)
     return component, base_time, fields, data
 
@@ -226,7 +242,7 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
         return in_data, number_of_ts, base_time
 
     # Only keep selected ts
-    ts = ts[number_of_init_ts_to_ignore:(number_of_ts - number_of_init_ts_to_ignore + 1)]
+    ts = ts[number_of_init_ts_to_ignore:(number_of_ts - number_of_end_ts_to_ignore)]
     new_data = in_data[in_data.Timestep.isin(ts)]
 
     # Get the time of the last coupling operation ignored and use it as component base time
@@ -246,38 +262,46 @@ def get_timesteps(data, component):
         data_ts = data[data.Timestep == ts]
 
         # ERROR: TM5 has ts with MPI_gets or with interpo and MPI_put. Especial treatment needed!
+        # Check for empty masks!!
         get_mk = data_ts.Action == "MPI_get"
         is_get = data_ts[get_mk]
         is_interpo = data_ts[~get_mk]
 
-        first_get_op = is_get.iloc[0]
-        first_get_op_mk = (data_ts.Field == first_get_op.Field) & \
-                          (data_ts.Order == first_get_op.Order) & \
-                          (data_ts.Action == first_get_op.Action)
+        if not is_get.empty:
+            first_get_op = is_get.iloc[0]
+            first_get_op_mk = (data_ts.Field == first_get_op.Field) & \
+                              (data_ts.Order == first_get_op.Order) & \
+                              (data_ts.Action == first_get_op.Action)
 
-        last_get_op = is_get.iloc[-1]
-        last_get_op_mk = (data_ts.Field == last_get_op.Field) & \
-                         (data_ts.Order == last_get_op.Order) & \
+            last_get_op = is_get.iloc[-1]
+            last_get_op_mk = (data_ts.Field == last_get_op.Field) & \
+                             (data_ts.Order == last_get_op.Order) & \
                              (data_ts.Action == last_get_op.Action)
 
-        first_interpo_op = is_interpo.iloc[0]
-        first_interpo_op_mk = (data_ts.Field == first_interpo_op.Field) & \
-                              (data_ts.Order == first_interpo_op.Order) & \
-                              (data_ts.Action == first_interpo_op.Action)
+            get_op_times = data_ts[last_get_op_mk].Time.values - data_ts[first_get_op_mk].Time.values
 
-        last_interpo_op = is_interpo.iloc[-1]
-        last_interpo_op_mk = (data_ts.Field == last_interpo_op.Field) & \
-                             (data_ts.Order == last_interpo_op.Order) & \
-                             (data_ts.Action == last_interpo_op.Action)
+        if not is_interpo.empty:
+            first_interpo_op = is_interpo.iloc[0]
+            first_interpo_op_mk = (data_ts.Field == first_interpo_op.Field) & \
+                                  (data_ts.Order == first_interpo_op.Order) & \
+                                  (data_ts.Action == first_interpo_op.Action)
 
-        get_op_times = data_ts[last_get_op_mk].Time.values - data_ts[first_get_op_mk].Time.values
-        component_ts_times = data_ts[first_interpo_op_mk].Time.values - data_ts[last_get_op_mk].Time.values
-        interpo_op_times = data_ts[last_interpo_op_mk].Time.values - data_ts[first_interpo_op_mk].Time.values
+            last_interpo_op = is_interpo.iloc[-1]
+            last_interpo_op_mk = (data_ts.Field == last_interpo_op.Field) & \
+                                 (data_ts.Order == last_interpo_op.Order) & \
+                                 (data_ts.Action == last_interpo_op.Action)
 
-        # TODO: Here is is also possible to get he component unbalance!!
-        li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
-        lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
-        lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
+            interpo_op_times = data_ts[last_interpo_op_mk].Time.values - data_ts[first_interpo_op_mk].Time.values
+
+        if not is_get.empty and is_interpo.empty:
+            li.append([ts, get_op_times.mean(), 0, 0])
+        elif is_get.empty and not is_interpo.empty:
+            li.append([ts, 0, 0, interpo_op_times.mean()])
+        elif not is_get.empty and not is_interpo.empty:
+            component_ts_times = data_ts[first_interpo_op_mk].Time.values - data_ts[last_get_op_mk].Time.values
+            li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
+            lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
+            lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
 
     # Create timesteps dataframe. Index used as timestep number identifier.
     timesteps = pd.DataFrame(li, columns=["Timestep", "MPI_get", "component_ts", "interpo"])
@@ -394,25 +418,30 @@ def show_plots(model_names, data_fields, total_execution_time, total_dependencie
         ax1.set_title(component)
         fig1.savefig(path_plots + component + '.png')
 
-        if (number_ts_to_print != 0) and (component != "ctm5mp"):
+        if number_ts_to_print != 0:
             if number_ts_to_print < 0:
                 number_ts_to_print = timesteps[component].shape[0]
             else:
                 number_ts_to_print = min(number_ts_to_print, timesteps[component].shape[0])
 
-            data_to_print = timesteps[component].iloc[:number_ts_to_print, 1:]
+            data_to_print = timesteps[component].iloc[:number_ts_to_print, :]
 
             # Plot component timesteps
-            fig2, ax2 = plt.subplots()
-            fig2.set_figwidth(plot_width)
-            fig2.set_figheight(3)
-            data_to_print.plot(ax=ax2, kind='bar', y='component_ts', legend=False, title='Component_time')
+            fig2, ax2 = plt.subplots(figsize=(plot_width, 4))
+            data_to_print.plot(ax=ax2, kind='bar', y='component_ts', legend=False,
+                                     title='Component time ' + component)
             ax2.set_ylabel("time (s)")
+            ax2.set_xlabel("timestep")
+            fig2.tight_layout()
             fig2.savefig(path_plots + component + '_timesteps.png')
 
             # Plot coupling timesteps. Reuse previous Axes
-            data_to_print.plot.bar(figsize=(plot_width, 3), stacked=True)
-            plt.savefig(path_plots + component + '_coupling_steps.png')
+            fig3, ax3 = plt.subplots(figsize=(plot_width, 4))
+            data_to_print.plot.bar(ax=ax3, x='Timestep', stacked=True, title='Coupling timesteps ' + component)
+            ax3.set_ylabel("time (s)")
+            ax3.set_xlabel("timestep")
+            fig3.tight_layout()
+            fig3.savefig(path_plots + component + '_coupling_steps.png')
 
             # Plot timeline.
             pivot = 0
@@ -430,13 +459,16 @@ def show_plots(model_names, data_fields, total_execution_time, total_dependencie
                        loc="lower left", fontsize="small")
 
         # Plot component dependencies
-        ax1.clear()
+        fig5, ax5 = plt.subplots(figsize=(4, 3))
         component_dependencies = total_dependencies[component]
-        ax1.bar(*zip(*component_dependencies.items()), color='r')
-        fig1.savefig(path_plots + component + '_dependencies.png')
+        ax5.bar(*zip(*component_dependencies.items()), color='r')
+        ax5.set_ylabel("time (s)")
+        ax5.set_title(component + " dependencies")
+        fig5.savefig(path_plots + component + '_dependencies.png')
 
     # Save timeline
     ax4.set_xlabel("time (s)")
+    ax4.set_title("Execution timeline")
     fig4.savefig(path_plots + 'timeline.png', dpi=900)
 
 
