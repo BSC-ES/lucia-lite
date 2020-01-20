@@ -86,14 +86,17 @@ def main():
                   "timesteps of the simulation for this component. ")
             continue
 
-        # Care! this is after delete_irrregular_ts
+        # Care! this is after delete_irregular_ts
         total_execution_time[component] = data.iloc[-1].Time - base_times[component]
 
-        # TODO only for debug purposes
         print(component, "has executed", number_of_ts + number_of_init_ts_to_ignore + number_of_end_ts_to_ignore,
               "timesteps. Only", number_of_ts, "are taken into account")
 
-        timesteps[component] = get_timesteps(data, component)
+        if component == "ctm5mp":
+            timesteps[component] = get_tm5_timesteps(data)
+        else:
+            timesteps[component] = get_timesteps(data)
+
         model_names.append(component)
 
         # DataFrame to store the Fields. Rename cols
@@ -114,7 +117,7 @@ def main():
     # Find the time spend in the coupling per field
     # Method:
     # Subtract the time before a coupling operation from the after value for a specific
-    # operation type (interpo/MPI_*) and Field_id.\nDo this for all coupling timesteps
+    # operation type (interpo/MPI_*) and Field.\nDo this for all coupling timesteps
     # (all occurrences on the same file) and average the result (Res).
     # Compute the average of the result (Res) coming from all the
     # files of the same component
@@ -122,15 +125,12 @@ def main():
 
         data = all_data_frames[component].reset_index(drop=True)
 
-        fields_id = field_frames[component].Field_id.unique()
-
         field_data = []
 
         # iterate for every field
-        for field in fields_id:
+        for field in data.Field.unique():
             # Get data from a single field and store it on data_field.
-            field_mk = data.Field == field
-            data_field = data[field_mk]
+            data_field = data[data.Field == field]
 
             # Masks to filter mpi, interpolation, before and after operations
             is_interp = data_field.Action == 'interpo'
@@ -139,19 +139,19 @@ def main():
             is_before = data_field.Order == 'Before'
 
             # Compute time spent, update totals and save to list field_data
-            time_interp = (data_field[is_interp & ~is_before].Time.values.sum() -
-                           data_field[is_interp & is_before].Time.values.sum()) / number_of_files[component]
-            time_mpi_put = (data_field[is_mpi_put & ~is_before].Time.values.sum() -
-                            data_field[is_mpi_put & is_before].Time.values.sum()) / number_of_files[component]
-            time_mpi_get = (data_field[is_mpi_get & ~is_before].Time.values.sum() -
-                            data_field[is_mpi_get & is_before].Time.values.sum()) / number_of_files[component]
+            time_interp = data_field[is_interp & ~is_before].Time.values.sum() - \
+                          data_field[is_interp & is_before].Time.values.sum()
+            time_mpi_put = data_field[is_mpi_put & ~is_before].Time.values.sum() - \
+                           data_field[is_mpi_put & is_before].Time.values.sum()
+            time_mpi_get = data_field[is_mpi_get & ~is_before].Time.values.sum() - \
+                           data_field[is_mpi_get & is_before].Time.values.sum()
 
             # Save results on field_data
-            field_time = time_interp + time_mpi_get + time_mpi_put
-            field_data.append((field, time_interp, time_mpi_put, time_mpi_get, field_time))
+            field_time = time_interp.mean() + time_mpi_get.mean() + time_mpi_put.mean()
+            field_data.append((field, time_interp.mean(), time_mpi_put.mean(), time_mpi_get.mean(), field_time))
 
-        # Create and save results to a DataFrame
-        final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "Interpolation", "MPI_put",
+        # Save results to a DataFrame
+        final_field_results[component] = pd.DataFrame(field_data, columns=["Field", "Interpolation", "MPI_put",
                                                                            "MPI_get", "Total"])
 
     # Find dependencies between components
@@ -211,10 +211,9 @@ def prepare_dataframe(data_in):
 
     # Get fields
     fields = head[pd.notnull(head.Order)].copy()
-    fields.rename(index=str, columns={"Timestep": "Operation", "Field": "Field_id",
-                                      "Order": "Fields", "Time": "Destination"}, inplace=True)
+    fields.rename(index=str, columns={"Timestep": "Operation", "Order": "Fields", "Time": "Destination"}, inplace=True)
     del fields["Action"]
-    fields.Field_id = fields.Field_id.astype(int)
+    fields.Field = fields.Field.astype(int)
     data = data_in[~is_head].copy()  # I use a full copy to avoid warning when changing column datatype
     data[["Timestep", "Field"]] = data[["Timestep", "Field"]].astype(int)
     data[["Time"]] = data[["Time"]].astype(float)
@@ -254,20 +253,65 @@ def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number
     return new_data, number_of_ts, base_time
 
 
-def get_timesteps(data, component):
+def get_timesteps(data):
     li = []
     lminmax = []
     lstd = []
     for ts in data.Timestep.unique():
         data_ts = data[data.Timestep == ts]
+        get_mk = data_ts.Action == "MPI_get"
+        is_get = data_ts[get_mk]
+        is_interpo = data_ts[~get_mk]
 
-        # ERROR: TM5 has ts with MPI_gets or with interpo and MPI_put. Especial treatment needed!
-        # Check for empty masks!!
+        first_get_op = is_get.iloc[0]
+        first_get_op_mk = (data_ts.Field == first_get_op.Field) & \
+                          (data_ts.Order == first_get_op.Order) & \
+                          (data_ts.Action == first_get_op.Action)
+
+        last_get_op = is_get.iloc[-1]
+        last_get_op_mk = (data_ts.Field == last_get_op.Field) & \
+                         (data_ts.Order == last_get_op.Order) & \
+                         (data_ts.Action == last_get_op.Action)
+
+        get_op_times = data_ts[last_get_op_mk].Time.values - data_ts[first_get_op_mk].Time.values
+
+
+        first_interpo_op = is_interpo.iloc[0]
+        first_interpo_op_mk = (data_ts.Field == first_interpo_op.Field) & \
+                              (data_ts.Order == first_interpo_op.Order) & \
+                              (data_ts.Action == first_interpo_op.Action)
+
+        last_interpo_op = is_interpo.iloc[-1]
+        last_interpo_op_mk = (data_ts.Field == last_interpo_op.Field) & \
+                             (data_ts.Order == last_interpo_op.Order) & \
+                             (data_ts.Action == last_interpo_op.Action)
+
+        interpo_op_times = data_ts[last_interpo_op_mk].Time.values - data_ts[first_interpo_op_mk].Time.values
+
+        component_ts_times = data_ts[first_interpo_op_mk].Time.values - data_ts[last_get_op_mk].Time.values
+        li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
+        lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
+        lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
+
+    # Create timesteps dataframe. Index used as timestep number identifier.
+    timesteps = pd.DataFrame(li, columns=["Timestep", "MPI_get", "component_ts", "interpo"])
+
+    return timesteps
+
+
+def get_tm5_timesteps(data):
+    li = []
+    lminmax = []
+    lstd = []
+    first_ts = True
+    for ts in data.Timestep.unique():
+        data_ts = data[data.Timestep == ts]
         get_mk = data_ts.Action == "MPI_get"
         is_get = data_ts[get_mk]
         is_interpo = data_ts[~get_mk]
 
         if not is_get.empty:
+            interpo_op_times = pd.Series(0)
             first_get_op = is_get.iloc[0]
             first_get_op_mk = (data_ts.Field == first_get_op.Field) & \
                               (data_ts.Order == first_get_op.Order) & \
@@ -279,8 +323,17 @@ def get_timesteps(data, component):
                              (data_ts.Action == last_get_op.Action)
 
             get_op_times = data_ts[last_get_op_mk].Time.values - data_ts[first_get_op_mk].Time.values
+            first_op = data_ts[first_get_op_mk].Time.values
 
-        if not is_interpo.empty:
+            if not first_ts:
+                component_ts_times = first_op - last_prev_op
+            else:
+                component_ts_times = pd.Series(0)
+
+            last_prev_op = data_ts[last_get_op_mk].Time.values
+
+        else:
+            get_op_times = pd.Series(0)
             first_interpo_op = is_interpo.iloc[0]
             first_interpo_op_mk = (data_ts.Field == first_interpo_op.Field) & \
                                   (data_ts.Order == first_interpo_op.Order) & \
@@ -292,16 +345,20 @@ def get_timesteps(data, component):
                                  (data_ts.Action == last_interpo_op.Action)
 
             interpo_op_times = data_ts[last_interpo_op_mk].Time.values - data_ts[first_interpo_op_mk].Time.values
+            first_op = data_ts[first_interpo_op_mk].Time.values
 
-        if not is_get.empty and is_interpo.empty:
-            li.append([ts, get_op_times.mean(), 0, 0])
-        elif is_get.empty and not is_interpo.empty:
-            li.append([ts, 0, 0, interpo_op_times.mean()])
-        elif not is_get.empty and not is_interpo.empty:
-            component_ts_times = data_ts[first_interpo_op_mk].Time.values - data_ts[last_get_op_mk].Time.values
-            li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
-            lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
-            lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
+            if not first_ts:
+                component_ts_times = first_op - last_prev_op
+            else:
+                component_ts_times = pd.Series(0)
+
+            last_prev_op = data_ts[first_interpo_op_mk].Time.values
+
+        li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
+        lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
+        lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
+
+        first_ts = False
 
     # Create timesteps dataframe. Index used as timestep number identifier.
     timesteps = pd.DataFrame(li, columns=["Timestep", "MPI_get", "component_ts", "interpo"])
@@ -311,9 +368,9 @@ def get_timesteps(data, component):
 
 def get_coupling_interchanges(field_frames, model_names):
     fields_origin_destiny = pd.concat(field_frames)
-    fields_origin_destiny = fields_origin_destiny.sort_values(by=['Field_id'])
+    fields_origin_destiny = fields_origin_destiny.sort_values(by=['Field'])
     fields_origin_destiny = fields_origin_destiny.reset_index(drop=True)
-    for i in range(0, fields_origin_destiny['Field_id'].max() * 2, 2):
+    for i in range(0, fields_origin_destiny['Field'].max() * 2, 2):
         fields_origin_destiny.loc[i, 'Destination'] = fields_origin_destiny.loc[i + 1, 'Origin']
         fields_origin_destiny.loc[i + 1, 'Destination'] = fields_origin_destiny.loc[i, 'Origin']
     for name in model_names:
@@ -329,8 +386,8 @@ def get_component_dependencies(model_names, field_frames, final_field_results, a
         total_value = {}
         for to_component in other_components:
             fields = field_frames[component][field_frames[component].Destination == to_component]
-            fields_id = fields.Field_id
-            df = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)]
+            fields_id = fields.Field
+            df = final_field_results[component][final_field_results[component].Field.isin(fields_id)]
             mpi_put_time = df.MPI_put.sum()
             mpi_get_time = df.MPI_get.sum()
             interp_time = df.Interpolation.sum()
@@ -375,15 +432,14 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_file.write("\n-------------------------\n\n")
 
         # Write the time of each timestep of the component
-        if component != "ctm5mp":
-            out_file.write("Timesteps:\n\n")
-            out_file.write("timestep, MPI_get, component_ts, interpo + MPI_put\n")
-            timesteps[component].to_csv(out_file, mode='a')
-            out_file.write("\n SUM: MPI_get, component_ts, interpo\n")
-            out_file.write(str(timesteps[component].MPI_get.sum()) + ", " +
-                           str(timesteps[component].component_ts.sum()) + ", " +
-                           str(timesteps[component].interpo.sum()))
-            out_file.write("\n-------------------------\n\n")
+        out_file.write("Timesteps:\n\n")
+        out_file.write("timestep, MPI_get, component_ts, interpo + MPI_put\n")
+        timesteps[component].to_csv(out_file, mode='a')
+        out_file.write("\n SUM: MPI_get, component_ts, interpo\n")
+        out_file.write(str(timesteps[component].MPI_get.sum()) + ", " +
+                       str(timesteps[component].component_ts.sum()) + ", " +
+                       str(timesteps[component].interpo.sum()))
+        out_file.write("\n-------------------------\n\n")
 
         # Write the component dependencies
         out_file.write(component + " dependencies: (in seconds)\n\n")
@@ -443,20 +499,20 @@ def show_plots(model_names, data_fields, total_execution_time, total_dependencie
             fig3.tight_layout()
             fig3.savefig(path_plots + component + '_coupling_steps.png')
 
-            # Plot timeline.
-            pivot = 0
-            for i in range(0, number_ts_to_print):
-                data_to_print = timesteps[component].iloc[i, 1:]
-                ax4.barh(y=component, width=data_to_print.MPI_get, left=pivot, color="b")
-                pivot += data_to_print.MPI_get
-                ax4.barh(y=component, width=data_to_print.component_ts, left=pivot, color="tab:orange")
-                pivot += data_to_print.component_ts
-                ax4.barh(y=component, width=data_to_print.interpo, left=pivot, color="g")
-                pivot += data_to_print.interpo
-                ax4.barh(y=component, width=plot_width/number_ts_to_print*0.1, height=1, left=pivot, color="k")
-                pivot += plot_width/number_ts_to_print*0.1     # WARNING: This will make the timeline longer in time)
-            ax4.legend(labels=data_to_print.index, ncol=len(data_to_print.index), bbox_to_anchor=(0, 1),
-                       loc="lower left", fontsize="small")
+            # # Plot timeline.
+            # pivot = 0
+            # for i in range(0, number_ts_to_print):
+            #     data_to_print = timesteps[component].iloc[i, 1:]
+            #     ax4.barh(y=component, width=data_to_print.MPI_get, left=pivot, color="b")
+            #     pivot += data_to_print.MPI_get
+            #     ax4.barh(y=component, width=data_to_print.component_ts, left=pivot, color="tab:orange")
+            #     pivot += data_to_print.component_ts
+            #     ax4.barh(y=component, width=data_to_print.interpo, left=pivot, color="g")
+            #     pivot += data_to_print.interpo
+            #     ax4.barh(y=component, width=plot_width/number_ts_to_print*0.1, height=1, left=pivot, color="k")
+            #     pivot += plot_width/number_ts_to_print*0.1     # WARNING: This will make the timeline longer in time)
+            # ax4.legend(labels=data_to_print.index, ncol=len(data_to_print.index), bbox_to_anchor=(0, 1),
+            #            loc="lower left", fontsize="small")
 
         # Plot component dependencies
         fig5, ax5 = plt.subplots(figsize=(4, 3))
@@ -466,10 +522,10 @@ def show_plots(model_names, data_fields, total_execution_time, total_dependencie
         ax5.set_title(component + " dependencies")
         fig5.savefig(path_plots + component + '_dependencies.png')
 
-    # Save timeline
-    ax4.set_xlabel("time (s)")
-    ax4.set_title("Execution timeline")
-    fig4.savefig(path_plots + 'timeline.png', dpi=900)
+    # # Save timeline
+    # ax4.set_xlabel("time (s)")
+    # ax4.set_title("Execution timeline")
+    # fig4.savefig(path_plots + 'timeline.png', dpi=900)
 
 
 def check_results(model_names, data, final_field_results, timesteps, base_times):
