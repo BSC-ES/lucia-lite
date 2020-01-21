@@ -48,7 +48,7 @@ def main():
     total_execution_time = {}
 
     # Read files and store data into pandas dataframes
-    for component_number in range(0, number_of_components):
+    for component_number in range(1, number_of_components + 1):
 
         # Read data form lucia files
         data_df, num_files = read_data(component_number, data_path)
