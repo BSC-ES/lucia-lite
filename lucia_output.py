@@ -48,7 +48,7 @@ def main():
     total_execution_time = {}
 
     # Read files and store data into pandas dataframes
-    for component_number in range(1, number_of_components + 1):
+    for component_number in range(0, number_of_components):
 
         # Read data form lucia files
         data_df, num_files = read_data(component_number, data_path)
@@ -75,7 +75,7 @@ def main():
         print(component, "Removing first ", number_of_init_ts_to_ignore, "and last", number_of_end_ts_to_ignore)
         # Remove init/end timesteps
         data, number_of_ts, base_times[component] = delete_irregular_ts(data, component, number_of_init_ts_to_ignore,
-                                                                        number_of_end_ts_to_ignore, base_time, num_files)
+                                                                        number_of_end_ts_to_ignore, base_time)
 
         # Check that there is still data after removing the init and end timesteps
         if data.empty:
@@ -227,7 +227,7 @@ def prepare_dataframe(data_in):
 # It is considered that all MPI processes do the same work during the process except for the master (rank 0) that
 # can be different. Otherwise, it won't work.
 
-def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, base_time, num_files):
+def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore, base_time):
 
     ts = in_data.Timestep.unique()
     number_of_ts = len(ts)
@@ -312,23 +312,22 @@ def get_tm5_timesteps(data):
 
         if not is_get.empty:
             interpo_op_times = pd.Series(0)
-            first_get_op = is_get.iloc[0]
-            first_get_op_mk = (data_ts.Field == first_get_op.Field) & \
-                              (data_ts.Order == first_get_op.Order) & \
-                              (data_ts.Action == first_get_op.Action)
+            # This is the irregular coupling field only used by master proc
+            first_get_op = data_ts[(data_ts[['Field','Order']] == [9, "Before"]).all(1)]
 
             last_get_op = is_get.iloc[-1]
             last_get_op_mk = (data_ts.Field == last_get_op.Field) & \
                              (data_ts.Order == last_get_op.Order) & \
                              (data_ts.Action == last_get_op.Action)
 
-            get_op_times = data_ts[last_get_op_mk].Time.values - data_ts[first_get_op_mk].Time.values
-            first_op = data_ts[first_get_op_mk].Time.values
+            serial_component_time = data_ts[(data_ts[['Field','Order']] == [12, "Before"]).all(1)].Time.values -\
+                                    data_ts[(data_ts[['Field','Order']] == [11, "After"]).all(1)].Time.values
+            get_op_times = data_ts[last_get_op_mk].Time.values - first_get_op.Time.values - serial_component_time
 
             if not first_ts:
-                component_ts_times = first_op - last_prev_op
+                component_ts_times = first_get_op.Time.values - last_prev_op + serial_component_time
             else:
-                component_ts_times = pd.Series(0)
+                component_ts_times = serial_component_time
 
             last_prev_op = data_ts[last_get_op_mk].Time.values
 
@@ -453,14 +452,15 @@ def write_results(model_names, field_frames, final_field_results, all_component_
     out_file.close()
 
 
-def show_plots(model_names, data_fields, total_execution_time, total_dependencies, timesteps, number_ts_to_print, path_plots):
+def show_plots(model_names, data_fields, total_execution_time, total_dependencies, timesteps, n_ts_to_print, path_plots):
 
     # Set plots width automatically depending on the number of timesteps to be printed
-    plot_width = max(number_ts_to_print / 5, 4.0)
+    plot_width = max(n_ts_to_print / 5, 4.0)
 
     fig4, ax4 = plt.subplots(figsize=(plot_width * 2, len(model_names) + 1))
 
     for component in model_names:
+        number_ts_to_print = n_ts_to_print
         # Total component/coupling time
         names = ['component_time', 'interp', "Oasis_put", "Oasis_get"]
         total_component_time = total_execution_time[component] - data_fields[component].Total.sum()
@@ -473,6 +473,11 @@ def show_plots(model_names, data_fields, total_execution_time, total_dependencie
         ax1.set_ylabel('time (s)')
         ax1.set_title(component)
         fig1.savefig(path_plots + component + '.png')
+
+        if component == "ctm5mp":
+            number_ts_to_print = math.ceil(number_ts_to_print/8)
+        elif component == "lpjg":
+            number_ts_to_print = math.ceil(number_ts_to_print/32)
 
         if number_ts_to_print != 0:
             if number_ts_to_print < 0:
