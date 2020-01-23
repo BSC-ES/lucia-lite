@@ -10,7 +10,7 @@ from pympler import asizeof    # It can be ued to profile memory usage
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "10IFS_5NEMO"
+    exp_cfg = "IFS_NEMOp_TM5c_lpjg_test"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results/' + exp_cfg + "/"
     path_plots = './plots/' + exp_cfg + "/"
@@ -26,8 +26,8 @@ def main():
     number_ts_to_print = 64
 
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    ignore_init_ts = 10
-    ignore_end_ts = 5
+    ignore_init_ts = 50
+    ignore_end_ts = 10
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -454,7 +454,8 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_file.close()
 
         # Find the coupling cost
-        out_summary.write("Total execution time for " + component + ": " + str(total_execution_time[component]))
+        out_summary.write(component)
+        out_summary.write("Total execution time: " + str(total_execution_time[component]))
         out_summary.write("\nCoupling cost: " + str(total) +
                           " (" + str(total/total_execution_time[component]*100) + "%)")
         out_summary.write("\nWaiting: " + str(total_MPI_get) + " Interpolation: " + str(total_interpo) +
