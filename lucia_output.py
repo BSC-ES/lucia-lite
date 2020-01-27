@@ -4,13 +4,13 @@ import glob
 import os
 import time
 import math
-from pympler import asizeof    # It can be ued to profile memory usage
+#from pympler import asizeof    # It can be ued to profile memory usage
 
 
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "IFS_NEMOp_TM5c_lpjg_test"
+    exp_cfg = "48IFS_90TM5_test"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results/' + exp_cfg + "/"
     path_plots = './plots/' + exp_cfg + "/"
@@ -27,7 +27,7 @@ def main():
 
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
     ignore_init_ts = 50
-    ignore_end_ts = 10
+    ignore_end_ts = 50
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -108,7 +108,7 @@ def main():
         if component == "ctm5mp":
             timesteps[component] = get_tm5_timesteps(final_data)
         else:
-            timesteps[component] = get_timesteps(final_data)
+            timesteps[component] = get_tm5_timesteps(final_data)
 
         # DataFrame to store the Fields. Rename cols
         fields_received = fields[component][fields[component].Operation == 'RC']
@@ -362,8 +362,8 @@ def get_tm5_timesteps(data):
             last_prev_op = data_ts[first_interpo_op_mk].Time.values
 
         li.append([ts, get_op_times.mean(), component_ts_times.mean(), interpo_op_times.mean()])
-        lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
-        lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
+        #lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
+        #lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
 
         first_ts = False
 
@@ -445,7 +445,19 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_file.write(str(timesteps[component].MPI_get.sum()) + ", " +
                        str(timesteps[component].component_ts.sum()) + ", " +
                        str(timesteps[component].interpo.sum()))
+        # Write irregular ts IFS
+        if component == "ATMIFS":
+            means = timesteps[component].component_ts.groupby((timesteps[component].Timestep/2700) % 4 == 0).mean()
+            ts_without_radiation = means[0]
+            ts_with_radiation = means[1]
+            out_file.write("\n\n Mean ts without radiation = " + str(ts_with_radiation))
+            out_file.write("\n Mean ts with radiation = " + str(ts_without_radiation))
+
+        mean_ts = timesteps[component].component_ts.mean()
+        out_file.write("\n\n Mean component ts = " + str(mean_ts))
         out_file.write("\n-------------------------\n\n")
+
+
 
         # Write the component dependencies
         out_file.write(component + " dependencies: (in seconds)\n\n")
