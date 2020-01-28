@@ -9,7 +9,7 @@ import math
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "48IFS_90TM5"
+    exp_cfg = "48IFS_90TM5_test"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results_lite/' + exp_cfg + "/"
     path_plots = './plots_lite/' + exp_cfg + "/"
@@ -32,68 +32,77 @@ def main():
     model_names = []
 
     field_frames = {}
-    all_data_frames = {}
     number_of_files = {}
     base_times = {}
     final_field_results = {}
     all_component_dependencies = {}
     total_dependencies = {}
     total_execution_time = {}
-    ts_executed = {}
+    number_of_ts = {}
     number_ts_executed = {}
     data = {}
     fields = {}
+    components_id = {}
 
     # Read files and store data into pandas dataframes
     for component_number in range(1, number_of_components + 1):
 
-        # Read data form lucia files
-        data_df, num_files = read_data(component_number, data_path)
+        # Get component name and number of ts executed from the master
+        component, number_ts = get_info_master(component_number, data_path)
 
-        # Get component name
-        component = data_df.iloc[1, 1]
-
-        # Remove blank spaces, join MPI get and MPI put cols. Separate headers from data.
-        fields[component], data[component] = prepare_dataframe(data_df)
-
-        # We ignore IO servers (or any component without coupling operations)
-        if fields[component].empty:
+        if number_ts == 0:
             continue
-
+        number_ts_executed[component] = number_ts
+        print("Component", component, "has executed", str(number_ts), "timesteps")
         model_names.append(component)
-        number_of_files[component] = num_files
+        components_id[component] = component_number
 
-        ts_executed[component] = data[component].Timestep.unique()
-        number_ts_executed[component] = len(ts_executed[component])
-
-        most_periodic_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
+    most_periodic_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
 
     for component in model_names:
+
+        component_id = components_id[component]
+
+        # Update number of coupling steps to delete depending on the periodicity of the coupling of each component
         ratio = number_ts_executed[most_periodic_coupled_component] / number_ts_executed[component]
         number_of_init_ts_to_ignore = math.ceil(ignore_init_ts / ratio)
         number_of_end_ts_to_ignore = math.ceil(ignore_end_ts / ratio)
 
-        print(component, "Removing first ", number_of_init_ts_to_ignore, "and last", number_of_end_ts_to_ignore)
-        # Remove init/end timesteps
-        final_data, number_of_ts, base_times[component] = delete_irregular_ts(data[component], component,
-                                                                              number_of_init_ts_to_ignore,
-                                                                              number_of_end_ts_to_ignore)
+        print(component, "Removing first", number_of_init_ts_to_ignore, "and last", number_of_end_ts_to_ignore)
+
+        # Read data form lucia files
+        data_df, fields_df, num_files, n_ts, base_time = read_data(component_id, number_of_init_ts_to_ignore,
+                                                                   number_of_end_ts_to_ignore, data_path)
+
+        print(component, "has executed", n_ts + number_of_init_ts_to_ignore + number_of_end_ts_to_ignore,
+              "timesteps. Only", n_ts, "are taken into account")
+
+        # We ignore IO servers (or any component without coupling operations)
+        if fields_df.empty:
+            model_names.pop(component_number)
+            continue
 
         # Check that there is still data after removing the init and end timesteps
-        if final_data.empty:
+        elif data_df.empty:
+            model_names.pop(component_number)
             print("Model", component, "has no data!.", number_of_init_ts_to_ignore + number_of_end_ts_to_ignore,
-                  "ts have been removed and only", number_of_ts + number_of_init_ts_to_ignore +
+                  "ts have been removed and only", n_ts + number_of_init_ts_to_ignore +
                   number_of_end_ts_to_ignore, "ts have been executed during the simulation")
             print(
                 "Check that the number of timesteps ignored (init and end) is not greater than the total number of "
                 "timesteps of the simulation for this component. ")
             continue
 
-        # Care! this is after delete_irregular_ts and not the total execution time of the experiment
-        total_execution_time[component] = final_data.iloc[-1].Time - base_times[component]
+        number_of_files[component] = num_files
+        number_of_ts[component] = n_ts
+        data[component] = data_df
+        fields[component] = fields_df
+        base_times[component] = base_time
 
-        print(component, "has executed", number_of_ts + number_of_init_ts_to_ignore + number_of_end_ts_to_ignore,
-              "timesteps. Only", number_of_ts, "are taken into account")
+    for component in model_names:
+
+        # Care! this is after delete_irregular_ts and not the total execution time of the experiment
+        total_execution_time[component] = data[component].iloc[-1].Time - base_times[component]
 
         # DataFrame to store the Fields. Rename cols
         fields_received = fields[component][fields[component].Operation == 'RC']
@@ -104,7 +113,6 @@ def main():
 
         # Store the component data to main structures
         field_frames[component] = df
-        all_data_frames[component] = final_data
 
     # Find the field interchanges between components. Stored in field_frames
     get_coupling_interchanges(field_frames, model_names)
@@ -119,7 +127,7 @@ def main():
     # files of the same component
     for component in model_names:
 
-        data_c = all_data_frames[component].reset_index(drop=True)
+        data_c = data[component].reset_index(drop=True)
 
         field_data = []
 
@@ -165,16 +173,31 @@ def main():
                total_dependencies, path_plots)
 
     # Check results
-    # check_results(model_names, all_data_frames, final_field_results, timesteps, base_times)
+    # check_results(model_names, data, final_field_results, timesteps, base_times)
 
     print("Output in \"plots\" and \"csv_results\" directories")
 
     return 0
 
+def get_info_master(component_number, data_path):
 
-def read_data(component_number, data_path):
-    list_of_slaves_data = []
     number = f"{component_number:02d}"
+    file_name = data_path + "lucia." + number + ".000000"
+    df = pd.read_csv(file_name,
+                     names=["Balance", "Timestep", "Field", "Order", "Action", "Time", "Extra"],
+                     delim_whitespace=True,
+                     dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
+                            'Time': str, 'Extra': float}).iloc[:, 1:]
+    component_name = df.iloc[1, 1]
+    fields, data = prepare_dataframe(df)
+    n_ts = len(data.Timestep.unique())
+
+    return component_name, n_ts
+
+
+def read_data(component_id, n_init_ts_ignore, n_end_ts_ignore, data_path):
+    list_of_data = []
+    number = f"{component_id:02d}"
     input_files = glob.glob(data_path + "lucia." + number + ".*")
     num_files = len(input_files)
     for file_name in input_files:
@@ -183,12 +206,23 @@ def read_data(component_number, data_path):
                          delim_whitespace=True,
                          dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
                                 'Time': str, 'Extra': float}).iloc[:, 1:]
-        list_of_slaves_data.append(df)
+
+        if file_name == data_path + "lucia." + number + ".000000":
+            # Get component name
+            fields, data_f = prepare_dataframe(df)
+            data_f, number_of_ts, base_time = delete_irregular_ts(data_f, n_init_ts_ignore, n_end_ts_ignore)
+        else:
+            _, data_f = prepare_dataframe(df)
+            # In case only the master process communicates with Oasis
+            if not data_f.empty:
+                data_f, _, _ = delete_irregular_ts(data_f, n_init_ts_ignore, n_end_ts_ignore)
+
+        list_of_data.append(data_f)
 
     # Concat the data from all MPI slave processes.
-    data_df = pd.concat(list_of_slaves_data, axis=0, ignore_index=True)
+    data_df = pd.concat(list_of_data, axis=0, ignore_index=True)
 
-    return data_df, num_files
+    return data_df, fields, num_files, number_of_ts, base_time
 
 
 def prepare_dataframe(data_in):
@@ -221,14 +255,14 @@ def prepare_dataframe(data_in):
 
 
 # Delete the first number_of_init_ts_to_ignore and last timesteps from data
-def delete_irregular_ts(in_data, model_name, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore):
+def delete_irregular_ts(in_data, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore):
 
     ts = in_data.Timestep.unique()
     number_of_ts = len(ts)
 
     if (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore) >= number_of_ts:
-        print("Error! In component", model_name, ", the number of timesteps to ignore is greater or equal "
-                                                 "than the number of timesteps executed.")
+        print("Error! The number of timesteps to ignore is greater or equal "
+              "than the number of timesteps executed.")
         exit(0)
 
     # In case there is nothing to do
@@ -322,11 +356,18 @@ def write_results(model_names, field_frames, final_field_results, all_component_
 
         # Find the coupling cost
         out_summary.write(component)
-        out_summary.write("Total execution time: " + str(total_execution_time[component]))
-        out_summary.write("\nCoupling cost: " + str(total) +
-                          " (" + str(total/total_execution_time[component]*100) + "%)")
-        out_summary.write("\nWaiting: " + str(total_MPI_get) + " Interpolation: " + str(total_interpo) +
-                          " Sending: " + str(total_MPI_put) + "\n\n")
+        out_summary.write("\nTotal execution time: %.2f\n" % (total_execution_time[component]))
+        other_components = [x for x in model_names if not x in component]
+        for to_component in other_components:
+            mpi_get = all_component_dependencies[component].loc[to_component, 'MPI_get']
+            interpo = all_component_dependencies[component].loc[to_component, 'Interpolation']
+            mpi_put = all_component_dependencies[component].loc[to_component, "MPI_put"]
+            total_coupling_time_to_component = mpi_get + interpo + mpi_put
+            out_summary.write("Component %s has an overhead of %.3f (%.2f%%) seconds due to coupling with %s\n"
+                  % (component, total_coupling_time_to_component, total_coupling_time_to_component/total_execution_time[component]*100, to_component))
+            all_component_dependencies[component].loc[[to_component]].to_csv(out_summary, mode='a')
+            out_summary.write("\n")
+        out_summary.write("\n")
     out_summary.close()
 
 
