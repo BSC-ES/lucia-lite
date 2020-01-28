@@ -10,7 +10,7 @@ import math
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "48IFS_90TM5_test"
+    exp_cfg = "8IFS_5NEMO"
     data_path = "./../data/" + exp_cfg + "/"
     path_csv = './csv_results/' + exp_cfg + "/"
     path_plots = './plots/' + exp_cfg + "/"
@@ -106,7 +106,7 @@ def main():
               "timesteps. Only", number_of_ts, "are taken into account")
 
         if component == "ctm5mp":
-            timesteps[component] = get_tm5_timesteps(final_data)
+            timesteps[component] = get_timesteps(final_data)
         else:
             timesteps[component] = get_tm5_timesteps(final_data)
 
