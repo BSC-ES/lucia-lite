@@ -386,7 +386,7 @@ def write_results(model_names, field_frames, final_field_results, all_component_
             all_component_dependencies[component].loc[[to_component]].to_csv(out_summary, mode='a')
         out_summary.write("\n\n")
     cpl_cost = 1 - sum(component_cost.values()) / (cpl_execution_time * sum(n_proc.values()))
-    out_summary.write("\n\nTotal coupling cost: %.3f" % cpl_cost)
+    out_summary.write("\nTotal coupling cost: %.2f%%" % (cpl_cost*100))
     out_summary.close()
 
 
