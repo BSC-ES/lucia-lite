@@ -109,6 +109,10 @@ def main():
         # Store the component data to main structures
         field_frames[component] = df
 
+    # Since all components are running in parallel, we choose to use the most periodic coupled
+    # component execution time as common
+    cpl_execution_time = total_execution_time[most_periodic_coupled_component]
+
     # Find the field interchanges between components. Stored in field_frames
     get_coupling_interchanges(field_frames, model_names)
 
@@ -116,15 +120,15 @@ def main():
     main_computation(model_names, data, n_proc_cpl, final_field_results)
 
     # Find dependencies between components
-    get_component_dependencies(model_names, field_frames, final_field_results, total_execution_time,
+    get_component_dependencies(model_names, field_frames, final_field_results, cpl_execution_time,
                                all_component_dependencies, total_dependencies)
 
     # Write to CSV
     write_results(model_names, field_frames, final_field_results, all_component_dependencies,
-                  total_execution_time, path_csv)
+                  cpl_execution_time, n_proc, path_csv)
 
     # Create plots
-    show_plots(model_names, final_field_results, total_execution_time,
+    show_plots(model_names, final_field_results, cpl_execution_time,
                total_dependencies, path_plots)
 
     # Check results
@@ -252,14 +256,9 @@ def get_coupling_interchanges(field_frames, model_names):
         model = field_frames[component].iloc[0]['Origin']
         model_mk = fields_origin_destiny['Origin'] == model
         field_frames[component] = fields_origin_destiny[model_mk]
-# Find the time spend in the coupling per field
-    # Method:
-    # Subtract the time before a coupling operation from the after value for a specific
-    # operation type (interpo/MPI_*) and Field.\nDo this for all coupling timesteps
-    # (all occurrences on the same file) and average the result (Res).
-    # Compute the average of the result (Res) coming from all the
-    # files of the same component
 
+
+# Find the time spent in the coupling per field
 def main_computation(model_names, data, n_proc_cpl, final_field_results):
     for component in model_names:
 
@@ -297,13 +296,14 @@ def main_computation(model_names, data, n_proc_cpl, final_field_results):
                                                                            "MPI_get", "Total"])
 
 
-def get_component_dependencies(model_names, field_frames, final_field_results, total_execution_time, all_component_dependencies, total_dependencies):
+def get_component_dependencies(model_names, field_frames, final_field_results, cpl_execution_time,
+                               all_component_dependencies, total_dependencies):
 
     for component in model_names:
         other_components = [x for x in model_names if not x in component]
         frames = []
         total_value = {}
-        print("Component %s total execution time = %.3f" % (component, total_execution_time[component]))
+        print("Component %s total execution time = %.3f" % (component, cpl_execution_time))
         for to_component in other_components:
             fields = field_frames[component][field_frames[component].Destination == to_component]
             fields_id = fields.Field
@@ -313,7 +313,7 @@ def get_component_dependencies(model_names, field_frames, final_field_results, t
             interp_time = df.Interpolation.sum()
             total_coupling_time = mpi_put_time + mpi_get_time + interp_time
             print("Component %s has an overhead of %.3f (%.2f%%) seconds due to coupling with %s"
-                  % (component, total_coupling_time, total_coupling_time/total_execution_time[component]*100, to_component))
+                  % (component, total_coupling_time, total_coupling_time/cpl_execution_time*100, to_component))
             frame = {'Interpolation': interp_time, 'MPI_put': mpi_put_time, 'MPI_get': mpi_get_time}
             df2 = pd.DataFrame(frame, index=[to_component])
             frames.append(df2)
@@ -323,8 +323,11 @@ def get_component_dependencies(model_names, field_frames, final_field_results, t
     print("\n")
 
 
-def write_results(model_names, field_frames, final_field_results, all_component_dependencies, total_execution_time, path_csv):
+def write_results(model_names, field_frames, final_field_results, all_component_dependencies, cpl_execution_time,
+                  n_proc, path_csv):
 
+    component_time = {}
+    component_cost = {}
     out_summary = open(path_csv + "summary", "w")
     for component in model_names:
         file_out = path_csv + component + '.csv'
@@ -337,18 +340,21 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_file.write("\n-------------------------\n\n")
 
         # Write the total execution time
-        out_file.write("Total execution time: " + str(total_execution_time[component]) + "\n\n")
+        out_file.write("Total execution time: " + str(cpl_execution_time) + "\n\n")
 
         # Write the coupling time of each field
         out_file.write("Time in interpolation or MPI per Field:\n\n")
         final_field_results[component].to_csv(out_file, mode='a', index=False)
         out_file.write("\nSum (interpo, MPI_put, MPI_get, Total):\n")
         total_interpo = final_field_results[component].Interpolation.sum()
-        total_MPI_put = final_field_results[component].MPI_put.sum()
-        total_MPI_get = final_field_results[component].MPI_get.sum()
-        total = total_interpo + total_MPI_put + total_MPI_get
-        out_file.write(str(total_interpo) + ',' + str(total_MPI_put) + ',' + str(total_MPI_get) + ',' + str(total))
+        total_mpi_put = final_field_results[component].MPI_put.sum()
+        total_mpi_get = final_field_results[component].MPI_get.sum()
+        total_time_in_cpl = total_interpo + total_mpi_put + total_mpi_get
+        out_file.write(str(total_interpo) + ',' + str(total_mpi_put) + ',' + str(total_mpi_get) + ',' + str(total_time_in_cpl))
         out_file.write("\n-------------------------\n\n")
+
+        component_time[component] = cpl_execution_time - total_time_in_cpl
+        component_cost[component] = component_time[component] * n_proc[component]
 
         # Write the component dependencies
         out_file.write(component + " dependencies: (in seconds)\n\n")
@@ -358,27 +364,38 @@ def write_results(model_names, field_frames, final_field_results, all_component_
 
         # Find the coupling cost
         out_summary.write(component)
-        out_summary.write("\nTotal execution time: %.2f\n" % (total_execution_time[component]))
+        out_summary.write("\nNumber of processes: %d" % n_proc[component])
+        out_summary.write("\nCoupled execution time: %.3f" % cpl_execution_time)
+        out_summary.write("\nComponent execution time: %.3f" % component_time[component])
+        out_summary.write("\nCoupling time: %.3f" % total_time_in_cpl)
+        cpl_time_cost = total_time_in_cpl * n_proc[component]
+        cpl_waiting = total_mpi_get * n_proc[component]
+        out_summary.write("\nCoupling cost (coupling time (s) * "
+                          "num_proc used by the component): %.3f" % cpl_time_cost)
+        out_summary.write("\nWaiting cost (time spent waiting (s) * num_proc): %.3f" % cpl_waiting)
+
         other_components = [x for x in model_names if not x in component]
         for to_component in other_components:
             mpi_get = all_component_dependencies[component].loc[to_component, 'MPI_get']
             interpo = all_component_dependencies[component].loc[to_component, 'Interpolation']
             mpi_put = all_component_dependencies[component].loc[to_component, "MPI_put"]
             total_coupling_time_to_component = mpi_get + interpo + mpi_put
-            out_summary.write("Component %s has an overhead of %.3f (%.2f%%) seconds due to coupling with %s\n"
-                  % (component, total_coupling_time_to_component, total_coupling_time_to_component/total_execution_time[component]*100, to_component))
+            out_summary.write("\n\nComponent %s has an overhead of %.3f (%.2f%%) seconds due to coupling with %s"
+                              % (component, total_coupling_time_to_component,
+                                 total_coupling_time_to_component/cpl_execution_time*100, to_component))
             all_component_dependencies[component].loc[[to_component]].to_csv(out_summary, mode='a')
-            out_summary.write("\n")
-        out_summary.write("\n")
+        out_summary.write("\n\n")
+    cpl_cost = 1 - sum(component_cost.values()) / (cpl_execution_time * sum(n_proc.values()))
+    out_summary.write("\n\nTotal coupling cost: %.3f" % cpl_cost)
     out_summary.close()
 
 
-def show_plots(model_names, data_fields, total_execution_time, total_dependencies, path_plots):
+def show_plots(model_names, data_fields, cpl_execution_time, total_dependencies, path_plots):
 
     for component in model_names:
         # Total component/coupling time
         names = ['component_time', 'interp', "Oasis_put", "Oasis_get"]
-        total_component_time = total_execution_time[component] - data_fields[component].Total.sum()
+        total_component_time = cpl_execution_time - data_fields[component].Total.sum()
         total_interp = data_fields[component].Interpolation.sum()
         total_mpi_put = data_fields[component].MPI_put.sum()
         total_mpi_get = data_fields[component].MPI_get.sum()
