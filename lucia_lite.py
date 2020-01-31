@@ -10,13 +10,17 @@ import sys
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "10IFS_5NEMO"
+    exp_cfg = "336IFS_284NEMO_100LPJG/"
     # Optional passing cfg as argument to the script
     if len(sys.argv) == 2:
         exp_cfg = sys.argv[1]
-    data_path = "./../data/" + exp_cfg + "/"
-    path_csv = './csv_results_lite/' + exp_cfg + "/"
-    path_plots = './plots_lite/' + exp_cfg + "/"
+
+    if exp_cfg[-1] != "/":
+        exp_cfg = exp_cfg + "/"
+
+    data_path = "./../data/" + exp_cfg
+    path_csv = './csv_results_lite/' + exp_cfg
+    path_plots = './plots_lite/' + exp_cfg
 
     if not os.path.exists(data_path):
         print("No input data provided. Check data path and exp_cfg variable. Current data_path: " + data_path)
@@ -24,8 +28,8 @@ def main():
 
     print(exp_cfg)
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    ignore_init_ts = 10
-    ignore_end_ts = 5
+    ignore_init_ts = 100
+    ignore_end_ts = 10
 
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
@@ -167,7 +171,6 @@ def read_data(component_id, n_init_ts_ignore, n_end_ts_ignore, data_path):
                          delim_whitespace=True,
                          dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
                                 'Time': str, 'Extra': float}).iloc[:, 1:]
-
         if file_name == data_path + "lucia." + number + ".000000":
             # Get component name
             fields, data_f = prepare_dataframe(df)
@@ -342,9 +345,9 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         # Write the coupling time of each field
         out_file.write("Time in interpolation or MPI per Field:\n\n")
         final_field_results[component].to_csv(out_file, float_format='%.3g', mode='a', index=False)
+        total_mpi_get = final_field_results[component].MPI_get.sum()
         total_interpo = final_field_results[component].Interpolation.sum()
         total_mpi_put = final_field_results[component].MPI_put.sum()
-        total_mpi_get = final_field_results[component].MPI_get.sum()
         total_time_in_cpl = total_interpo + total_mpi_put + total_mpi_get
         out_file.write("\n\u03A3,%.3g,%.3g,%.3g,%.3g" % (total_mpi_get, total_interpo, total_mpi_put, total_time_in_cpl))
         out_file.write("\n\n-------------------------\n\n")
@@ -352,10 +355,10 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         component_time[component] = cpl_execution_time - total_time_in_cpl
         # Cost
         component_cost[component] = component_time[component] * n_proc[component]
-        coupled_cost = cpl_execution_time * n_proc[component]
-        coupling_time_cost = total_time_in_cpl * n_proc[component]
-        mpi_get_cost = total_mpi_get * n_proc[component]
-        interpo_cost = total_interpo * n_proc[component]
+        coupled_cost = cpl_execution_time * n_proc[component]/3600
+        coupling_time_cost = total_time_in_cpl * n_proc[component]/3600
+        mpi_get_cost = total_mpi_get * n_proc[component]/3600
+        interpo_cost = total_interpo * n_proc[component]/3600
 
         # Write the component dependencies
         out_file.write("Dependencies (s):\n\n")
@@ -383,15 +386,16 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_summary.write("\nComponent execution time: %.3f (%.2f%%)"
                           % (component_time[component], (component_time[component]/cpl_execution_time)*100))
         out_summary.write("\nCoupling time: %.3f (%.2f%%)"
-                          % (total_time_in_cpl, (component_time[component]/cpl_execution_time)*100))
-        out_summary.write("\nCoupled cost (coupled time (s) * "
-                          "num_proc used by the component): %.3f" % coupled_cost)
-        out_summary.write("\nComponent cost (component time (s) * "
-                          "num_proc used by the component): %.3f" % component_cost[component])
-        out_summary.write("\nCoupling cost (coupling time (s) * "
-                          "num_proc used by the component): %.3f" % coupling_time_cost)
-        out_summary.write("\nWaiting cost (MPI_get (s) * num_proc): %.3f" % mpi_get_cost)
-        out_summary.write("\nInterpolation cost (s) * num_proc): %.3f\n" % interpo_cost)
+                          % (total_time_in_cpl, (total_time_in_cpl/cpl_execution_time)*100))
+        out_summary.write("\nWaiting time: %.3f (%.2f%%)"
+                          % (total_mpi_get, (total_mpi_get / cpl_execution_time) * 100))
+        out_summary.write("\nInterpolating time: %.3f (%.2f%%)"
+                          % (total_interpo, (total_interpo / cpl_execution_time) * 100))
+        out_summary.write("\nCoupled component cost (coupled time (h) * num_proc): %.3f" % coupled_cost)
+        out_summary.write("\nComponent cost (component time (h) * num_proc): %.3f" % (component_cost[component]/3600))
+        out_summary.write("\nCoupling cost (coupling time (h) * num_proc): %.3f" % coupling_time_cost)
+        out_summary.write("\nWaiting cost (MPI_get (h) * num_proc): %.3f" % mpi_get_cost)
+        out_summary.write("\nInterpolation cost (h) * num_proc): %.3f\n" % interpo_cost)
 
         out_summary.write("\n%s SYPD: %.3f" % (component, sypd))
         out_summary.write("\n%s CHPY: %.3f" % (component, chpy))
