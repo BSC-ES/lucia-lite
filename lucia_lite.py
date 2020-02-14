@@ -50,12 +50,13 @@ def main():
     data = {}
     fields = {}
     components_id = {}
+    ts_ids = {}
 
     # Read files and store data into pandas dataframes
     for component_number in range(1, number_of_components + 1):
 
         # Get component name and number of ts executed from the master
-        component, number_ts = get_info_master(component_number, data_path)
+        component, number_ts, ts = get_info_master(component_number, data_path)
 
         if number_ts == 0:
             continue
@@ -63,25 +64,27 @@ def main():
         print("Component", component, "has executed", str(number_ts), "timesteps")
         model_names.append(component)
         components_id[component] = component_number
+        ts_ids[component] = ts
 
     most_periodic_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
+    if number_ts_executed[most_periodic_coupled_component] <= (ignore_init_ts + ignore_end_ts):
+        print("Error: more timesteps to ignore than the simulated! Check ignore_init/end_ts value.")
+        return 1
+    first_sim_ts = ts_ids[most_periodic_coupled_component][ignore_init_ts]
+    last_sim_ts = ts_ids[most_periodic_coupled_component][-(ignore_end_ts+1)]
+
+    print("Only timesteps between", first_sim_ts, "and", last_sim_ts,
+          "(included) are taken into account for the study")
 
     for component in model_names:
 
         component_id = components_id[component]
 
-        # Update number of coupling steps to delete depending on the periodicity of the coupling of each component
-        ratio = number_ts_executed[most_periodic_coupled_component] / number_ts_executed[component]
-        number_of_init_ts_to_ignore = math.ceil(ignore_init_ts / ratio)
-        number_of_end_ts_to_ignore = math.ceil(ignore_end_ts / ratio)
-
-        print(component, "Removing first", number_of_init_ts_to_ignore, "and last", number_of_end_ts_to_ignore)
-
         # Read data form lucia files
-        data_df, fields_df, num_files, num_files_cpl, n_ts = read_data(component_id, number_of_init_ts_to_ignore,
-                                                                                  number_of_end_ts_to_ignore, data_path)
+        data_df, fields_df, num_files, num_files_cpl, n_ts = read_data(component_id, first_sim_ts, last_sim_ts,
+                                                                       data_path)
 
-        print(component, "has executed", n_ts + number_of_init_ts_to_ignore + number_of_end_ts_to_ignore,
+        print(component, "has executed", number_ts_executed[component],
               "timesteps. Only", n_ts, "are taken into account")
 
         # We ignore IO servers (or any component without coupling operations)
@@ -156,10 +159,10 @@ def get_info_master(component_number, data_path):
     ts = data.Timestep.unique()
     n_ts = len(ts)
 
-    return component_name, n_ts
+    return component_name, n_ts, ts
 
 
-def read_data(component_id, n_init_ts_ignore, n_end_ts_ignore, data_path):
+def read_data(component_id, first_sim_ts, last_sim_ts, data_path):
     list_of_data = []
     number = f"{component_id:02d}"
     input_files = glob.glob(data_path + "lucia." + number + ".*")
@@ -174,14 +177,14 @@ def read_data(component_id, n_init_ts_ignore, n_end_ts_ignore, data_path):
         if file_name == data_path + "lucia." + number + ".000000":
             # Get component name
             fields, data_f = prepare_dataframe(df)
-            data_f, number_of_ts = delete_irregular_ts(data_f, n_init_ts_ignore, n_end_ts_ignore)
+            data_f, number_of_ts = delete_irregular_ts(data_f, first_sim_ts, last_sim_ts)
             num_files_cpl += 1
         else:
             _, data_f = prepare_dataframe(df)
             # In case only the master process communicates with Oasis
             if not data_f.empty:
+                data_f, _ = delete_irregular_ts(data_f, first_sim_ts, last_sim_ts)
                 num_files_cpl += 1
-                data_f, _, = delete_irregular_ts(data_f, n_init_ts_ignore, n_end_ts_ignore)
 
         list_of_data.append(data_f)
 
@@ -193,24 +196,23 @@ def read_data(component_id, n_init_ts_ignore, n_end_ts_ignore, data_path):
 
 def prepare_dataframe(data_in):
 
-    is_mpi_mk = data_in['Action'] == "MPI"
-    is_mpi = data_in[is_mpi_mk].copy(deep=False)
-    is_mpi['Action'] = is_mpi['Action'] + "_" + is_mpi['Time']
-    is_mpi['Time'] = is_mpi['Extra']
-    data_in.update(is_mpi)
-    del data_in['Extra']
-
     # Separate header from data
     is_head = data_in['Time'].isna()
-    head = data_in[is_head].copy()
-    head.drop_duplicates(inplace=True)
+    head = data_in[is_head].copy()  # Full copy to avoid warning when changing column datatype
+    data = data_in[~is_head].copy()
 
     # Get fields
     fields = head[pd.notnull(head.Order)].copy()
     fields.rename(index=str, columns={"Timestep": "Operation", "Order": "Fields", "Time": "Destination"}, inplace=True)
     del fields["Action"]
     fields.Field = fields.Field.astype(int)
-    data = data_in[~is_head].copy()  # I use a full copy to avoid warning when changing column datatype
+
+    is_mpi = data[data.Action == "MPI"].copy(deep=False)
+    is_mpi.Action = is_mpi.Action + "_" + is_mpi.Time
+    is_mpi.Time = is_mpi.Extra
+    data.update(is_mpi)
+    # del data.Extra
+
     data[["Timestep", "Field"]] = data[["Timestep", "Field"]].astype(int)
     data[["Time"]] = data[["Time"]].astype(float)
     idx = data[data.Timestep < 0].index
@@ -220,27 +222,10 @@ def prepare_dataframe(data_in):
     return fields, data
 
 
-# Delete the first number_of_init_ts_to_ignore and last timesteps from data
-def delete_irregular_ts(in_data, number_of_init_ts_to_ignore, number_of_end_ts_to_ignore):
-
-    ts = in_data.Timestep.unique()
+def delete_irregular_ts(data, first_sim_ts, last_sim_ts):
+    new_data = data[data.Timestep.between(first_sim_ts, last_sim_ts)]
+    ts = new_data.Timestep.unique()
     number_of_ts = len(ts)
-
-    if (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore) >= number_of_ts:
-        print("Error! The number of timesteps to ignore is greater or equal "
-              "than the number of timesteps executed.")
-        exit(0)
-
-    # In case there is nothing to do
-    if (number_of_init_ts_to_ignore + number_of_end_ts_to_ignore) == 0:
-        return in_data, number_of_ts, in_data.Time.min()
-
-    # Only keep selected ts
-    ts = ts[number_of_init_ts_to_ignore:(number_of_ts - number_of_end_ts_to_ignore)]
-    new_data = in_data[in_data.Timestep.isin(ts)]
-
-    # Update number of ts
-    number_of_ts -= number_of_init_ts_to_ignore + number_of_end_ts_to_ignore
 
     return new_data, number_of_ts
 
@@ -395,11 +380,12 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_summary.write("\nComponent cost (component time (h) * num_proc): %.3f" % (component_cost[component]/3600))
         out_summary.write("\nCoupling cost (coupling time (h) * num_proc): %.3f" % coupling_time_cost)
         out_summary.write("\nWaiting cost (MPI_get (h) * num_proc): %.3f" % mpi_get_cost)
-        out_summary.write("\nInterpolation cost (h) * num_proc): %.3f\n" % interpo_cost)
+        out_summary.write("\nInterpolation cost (h) * num_proc): %.3f" % interpo_cost)
 
-        out_summary.write("\n%s SYPD: %.3f" % (component, sypd))
+        out_summary.write("\n\n%s SYPD: %.3f" % (component, sypd))
         out_summary.write("\n%s CHPY: %.3f" % (component, chpy))
         out_summary.write("\n\n-------------------------\n\n")
+
     cpl_cost = 1 - sum(component_cost.values()) / (cpl_execution_time * sum(n_proc.values()))
     out_summary.write("\nTotal coupling cost: %.2f%%" % (cpl_cost*100))
     cpl_sypd = simulated_years * ((3600 * 24) / cpl_execution_time)
