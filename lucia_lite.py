@@ -31,6 +31,7 @@ def main():
     ignore_init_ts = 100
     ignore_end_ts = 10
 
+    print("Removing first %i and last %i timesteps of the execution" % (ignore_init_ts, ignore_end_ts))
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
     os.makedirs(path_plots, exist_ok=True)
@@ -49,10 +50,10 @@ def main():
     number_ts_executed = {}
     data = {}
     fields = {}
-    components_id = {}
+    component_ids = {}
     ts_ids = {}
 
-    # Read files and store data into pandas dataframes
+    # Read master files to get useful information
     for component_number in range(1, number_of_components + 1):
 
         # Get component name and number of ts executed from the master
@@ -63,7 +64,7 @@ def main():
         number_ts_executed[component] = number_ts
         print("Component", component, "has executed", str(number_ts), "timesteps")
         model_names.append(component)
-        components_id[component] = component_number
+        component_ids[component] = f"{component_number:02d}"
         ts_ids[component] = ts
 
     most_periodic_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
@@ -78,7 +79,7 @@ def main():
 
     for component in model_names:
 
-        component_id = components_id[component]
+        component_id = component_ids[component]
 
         # Read data form lucia files
         data_df, fields_df, num_files, num_files_cpl, n_ts = read_data(component_id, first_sim_ts, last_sim_ts,
@@ -87,10 +88,10 @@ def main():
         print(component, "has executed", number_ts_executed[component],
               "timesteps. Only", n_ts, "are taken into account")
 
-        # We ignore IO servers (or any component without coupling operations)
-        if fields_df.empty:
-            model_names.pop(component_number)
-            continue
+        # # We ignore IO servers (or any component without coupling operations)
+        # if fields_df.empty:
+        #     model_names.pop(component_ids[component])
+        #     continue
 
         n_proc[component] = num_files
         n_proc_cpl[component] = num_files_cpl
@@ -164,8 +165,7 @@ def get_info_master(component_number, data_path):
 
 def read_data(component_id, first_sim_ts, last_sim_ts, data_path):
     list_of_data = []
-    number = f"{component_id:02d}"
-    input_files = glob.glob(data_path + "lucia." + number + ".*")
+    input_files = glob.glob(data_path + "lucia." + component_id + ".*")
     num_files = len(input_files)
     num_files_cpl = 0
     for file_name in input_files:
@@ -174,7 +174,7 @@ def read_data(component_id, first_sim_ts, last_sim_ts, data_path):
                          delim_whitespace=True,
                          dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
                                 'Time': str, 'Extra': float}).iloc[:, 1:]
-        if file_name == data_path + "lucia." + number + ".000000":
+        if file_name == data_path + "lucia." + component_id + ".000000":
             # Get component name
             fields, data_f = prepare_dataframe(df)
             data_f, number_of_ts = delete_irregular_ts(data_f, first_sim_ts, last_sim_ts)
@@ -215,14 +215,12 @@ def prepare_dataframe(data_in):
 
     data[["Timestep", "Field"]] = data[["Timestep", "Field"]].astype(int)
     data[["Time"]] = data[["Time"]].astype(float)
-    idx = data[data.Timestep < 0].index
-    data.drop(idx, inplace=True)
-    data.reset_index(drop=True, inplace=True)
 
     return fields, data
 
 
 def delete_irregular_ts(data, first_sim_ts, last_sim_ts):
+
     new_data = data[data.Timestep.between(first_sim_ts, last_sim_ts)]
     ts = new_data.Timestep.unique()
     number_of_ts = len(ts)
@@ -264,11 +262,11 @@ def main_computation(model_names, data, n_proc_cpl, final_field_results):
 
             # Compute time spent, update totals and save to list field_data
             time_interp = data_field[is_interp & ~is_before].Time.values - \
-                          data_field[is_interp & is_before].Time.values
+                          data_field[is_interp & is_before].Time
             time_mpi_put = data_field[is_mpi_put & ~is_before].Time.values - \
-                           data_field[is_mpi_put & is_before].Time.values
+                           data_field[is_mpi_put & is_before].Time
             time_mpi_get = data_field[is_mpi_get & ~is_before].Time.values - \
-                           data_field[is_mpi_get & is_before].Time.values
+                           data_field[is_mpi_get & is_before].Time
 
             # Save results on field_data
             field_time = (time_interp.sum() + time_mpi_get.sum() + time_mpi_put.sum()) / n_proc_cpl[component]
