@@ -74,7 +74,7 @@ def main():
     first_sim_ts = ts_ids[most_periodic_coupled_component][ignore_init_ts]
     last_sim_ts = ts_ids[most_periodic_coupled_component][-(ignore_end_ts+1)]
 
-    print("Only timesteps between", first_sim_ts, "and", last_sim_ts,
+    print("Only timesteps between", max(0, first_sim_ts), "and", last_sim_ts,
           "(included) are taken into account for the study")
 
     for component in model_names:
