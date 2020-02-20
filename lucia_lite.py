@@ -10,7 +10,7 @@ import sys
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "336IFS_284NEMO_100LPJG/"
+    exp_cfg = "336IFS_284NEMO_100LPJG_test/"
     # Optional passing cfg as argument to the script
     if len(sys.argv) == 2:
         exp_cfg = sys.argv[1]
@@ -28,8 +28,8 @@ def main():
 
     print(exp_cfg)
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    ignore_init_ts = 100
-    ignore_end_ts = 10
+    ignore_init_ts = 0
+    ignore_end_ts = 0
 
     print("Removing first %i and last %i timesteps of the execution" % (ignore_init_ts, ignore_end_ts))
     # Create directories where outputs will be stored. Skip if already exist.
@@ -132,7 +132,7 @@ def main():
 
     # Write to CSV
     write_results(model_names, field_frames, final_field_results, all_component_dependencies,
-                  cpl_execution_time, n_proc, simulated_years, path_csv)
+                  cpl_execution_time, n_proc, simulated_years, number_of_ts, path_csv)
 
     # Create plots
     show_plots(model_names, final_field_results, cpl_execution_time,
@@ -141,7 +141,7 @@ def main():
     # Check results
     # check_results(model_names, data, final_field_results, timesteps, base_times)
 
-    print("Output in \"plots\" and \"csv_results\" directories")
+    print("Output in \"plots\" and \"csv_results_lite\" directories")
 
     return 0
 
@@ -151,10 +151,10 @@ def get_info_master(component_number, data_path):
     number = f"{component_number:02d}"
     file_name = data_path + "lucia." + number + ".000000"
     df = pd.read_csv(file_name,
-                     names=["Balance", "Timestep", "Field", "Order", "Action", "Time", "Extra"],
+                     names=["Balance", "Timestep", "Field", "Order", "Action", "Time"],
                      delim_whitespace=True,
                      dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
-                            'Time': str, 'Extra': float}).iloc[:, 1:]
+                            'Time': float}).iloc[:, 1:]
     component_name = df.iloc[1, 1]
     fields, data = prepare_dataframe(df)
     ts = data.Timestep.unique()
@@ -170,10 +170,10 @@ def read_data(component_id, first_sim_ts, last_sim_ts, data_path):
     num_files_cpl = 0
     for file_name in input_files:
         df = pd.read_csv(file_name,
-                         names=["Balance", "Timestep", "Field", "Order", "Action", "Time", "Extra"],
+                         names=["Balance", "Timestep", "Field", "Order", "Action", "Time"],
                          delim_whitespace=True,
                          dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
-                                'Time': str, 'Extra': float}).iloc[:, 1:]
+                                'Time': float}).iloc[:, 1:]
         if file_name == data_path + "lucia." + component_id + ".000000":
             # Get component name
             fields, data_f = prepare_dataframe(df)
@@ -207,14 +207,13 @@ def prepare_dataframe(data_in):
     del fields["Action"]
     fields.Field = fields.Field.astype(int)
 
-    is_mpi = data[data.Action == "MPI"].copy(deep=False)
-    is_mpi.Action = is_mpi.Action + "_" + is_mpi.Time
-    is_mpi.Time = is_mpi.Extra
-    data.update(is_mpi)
-    # del data.Extra
+    # is_mpi = data[data.Action == "MPI"].copy(deep=False)
+    # is_mpi.Action = is_mpi.Action + "_" + is_mpi.Time
+    # is_mpi.Time = is_mpi.Extra
+    # data.update(is_mpi)
+    # # del data.Extra
 
     data[["Timestep", "Field"]] = data[["Timestep", "Field"]].astype(int)
-    data[["Time"]] = data[["Time"]].astype(float)
 
     return fields, data
 
@@ -306,7 +305,7 @@ def get_component_dependencies(model_names, field_frames, final_field_results, c
 
 
 def write_results(model_names, field_frames, final_field_results, all_component_dependencies, cpl_execution_time,
-                  n_proc, simulated_years, path_csv):
+                  n_proc, simulated_years, number_of_ts, path_csv):
 
     component_time = {}
     component_cost = {}
@@ -365,6 +364,7 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         # Find the coupling cost
         out_summary.write(component)
         out_summary.write("\nNumber of processes: %d" % n_proc[component])
+        out_summary.write("\nNumber of processes: %d" % number_of_ts[component])
         out_summary.write("\nCoupled execution time: %.3f" % cpl_execution_time)
         out_summary.write("\nComponent execution time: %.3f (%.2f%%)"
                           % (component_time[component], (component_time[component]/cpl_execution_time)*100))
