@@ -10,7 +10,7 @@ import sys
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "336IFS_284NEMO_100LPJG_test/"
+    exp_cfg = "IFS_NEMO_TM5/"
     # Optional passing cfg as argument to the script
     if len(sys.argv) == 2:
         exp_cfg = sys.argv[1]
@@ -30,8 +30,12 @@ def main():
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
     ignore_init_ts = 0
     ignore_end_ts = 0
-
     print("Removing first %i and last %i timesteps of the execution" % (ignore_init_ts, ignore_end_ts))
+
+    # Specify the step to use to read the lucia files (1 to read all files, 10 to read every 10 files, etc)
+    read_files_factor = 7
+    print("Reading one every %i files" % read_files_factor)
+
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(path_csv, exist_ok=True)
     os.makedirs(path_plots, exist_ok=True)
@@ -62,15 +66,14 @@ def main():
         if number_ts == 0:
             continue
         number_ts_executed[component] = number_ts
-        print("Component", component, "has executed", str(number_ts), "timesteps")
         model_names.append(component)
         component_ids[component] = f"{component_number:02d}"
         ts_ids[component] = ts
 
     most_periodic_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
     if number_ts_executed[most_periodic_coupled_component] <= (ignore_init_ts + ignore_end_ts):
-        print("Error: more timesteps to ignore than the simulated! Check ignore_init/end_ts value.")
-        return 1
+        print("Error: more timesteps to ignore than simulated! Check ignore_init/end_ts values.")
+        sys.exit(1)
     first_sim_ts = ts_ids[most_periodic_coupled_component][ignore_init_ts]
     last_sim_ts = ts_ids[most_periodic_coupled_component][-(ignore_end_ts+1)]
 
@@ -79,19 +82,17 @@ def main():
 
     for component in model_names:
 
+        print("\nReading %s: " % component, end='')
+
         component_id = component_ids[component]
 
         # Read data form lucia files
         data_df, fields_df, num_files, num_files_cpl, n_ts = read_data(component_id, first_sim_ts, last_sim_ts,
-                                                                       data_path)
+                                                                       read_files_factor, data_path)
 
-        print(component, "has executed", number_ts_executed[component],
-              "timesteps. Only", n_ts, "are taken into account")
-
-        # # We ignore IO servers (or any component without coupling operations)
-        # if fields_df.empty:
-        #     model_names.pop(component_ids[component])
-        #     continue
+        print("%s has executed %d timesteps. Only %d are taken into account for the study"
+              % (component, number_ts_executed[component], n_ts))
+        print("%s has used %d MPI processes. Only %d are used for the study" % (component, num_files, num_files_cpl))
 
         n_proc[component] = num_files
         n_proc_cpl[component] = num_files_cpl
@@ -131,16 +132,13 @@ def main():
 
     # Write to CSV
     sypd = write_results(model_names, field_frames, final_field_results, all_component_dependencies,
-                  cpl_execution_time, n_proc, simulated_time, number_of_ts, path_csv)
+                         cpl_execution_time, n_proc, simulated_time, number_of_ts, path_csv)
 
     # Create plots
     show_plots(model_names, final_field_results, cpl_execution_time,
                total_dependencies, sypd, path_plots)
 
-    # Check results
-    # check_results(model_names, data, final_field_results, timesteps, base_times)
-
-    print("Output in \"plots\" and \"csv_results_lite\" directories")
+    print("\nOutput in \"plots\" and \"csv_results_lite\" directories")
 
     return 0
 
@@ -162,12 +160,21 @@ def get_info_master(component_number, data_path):
     return component_name, n_ts, ts
 
 
-def read_data(component_id, first_sim_ts, last_sim_ts, data_path):
+def read_data(component_id, first_sim_ts, last_sim_ts, read_files_factor, data_path):
     list_of_data = []
+    files_to_read = []
     input_files = glob.glob(data_path + "lucia." + component_id + ".*")
+    input_files.sort()
     num_files = len(input_files)
+    for i in range(0, num_files, read_files_factor):
+        files_to_read.append(input_files[i])
     num_files_cpl = 0
-    for file_name in input_files:
+    num_files_to_read = len(files_to_read)
+    perc = 10
+    for count, file_name in enumerate(files_to_read):
+        if count == math.ceil(num_files_to_read * perc/100):
+            print(int(math.ceil(perc)), "%..", sep='', end='', flush=True)
+            perc += 10
         df = pd.read_csv(file_name,
                          names=["Balance", "Timestep", "Field", "Order", "Action", "Time"],
                          delim_whitespace=True,
@@ -186,7 +193,7 @@ def read_data(component_id, first_sim_ts, last_sim_ts, data_path):
                 num_files_cpl += 1
 
         list_of_data.append(data_f)
-
+    print("100%")
     # Concat the data from all MPI slave processes.
     data_df = pd.concat(list_of_data, axis=0, ignore_index=True)
 
@@ -283,7 +290,6 @@ def get_component_dependencies(model_names, field_frames, final_field_results, c
         other_components = [x for x in model_names if not x in component]
         frames = []
         total_value = {}
-        print("Component %s total execution time = %.3f" % (component, cpl_execution_time))
         for to_component in other_components:
             fields = field_frames[component][field_frames[component].Destination == to_component]
             fields_id = fields.Field
@@ -292,15 +298,12 @@ def get_component_dependencies(model_names, field_frames, final_field_results, c
             interp_time = df.Interpolation.sum()
             mpi_put_time = df.MPI_put.sum()
             total_coupling_time = mpi_get_time + interp_time + mpi_put_time
-            print("Component %s has an overhead of %.3f (%.2f%%) seconds due to coupling with %s"
-                  % (component, total_coupling_time, total_coupling_time/cpl_execution_time*100, to_component))
             frame = {'MPI_get': mpi_get_time, 'Interpolation': interp_time, 'MPI_put': mpi_put_time}
             df2 = pd.DataFrame(frame, index=[to_component])
             frames.append(df2)
             total_value[to_component] = total_coupling_time
         all_component_dependencies[component] = pd.concat(frames)
         total_dependencies[component] = total_value
-    print("\n")
 
 
 def write_results(model_names, field_frames, final_field_results, all_component_dependencies, cpl_execution_time,
@@ -320,10 +323,13 @@ def write_results(model_names, field_frames, final_field_results, all_component_
     percentual_time_in_cpl = {}
     percentual_mpi_get = {}
     percentual_interpo = {}
+    percentual_cpl_cost = {}
     sypd = {}
     chpsy = {}
 
     out_summary = open(path_csv + "summary", "w")
+    total_n_proc = sum(n_proc.values())
+    cpl_execution_cost = cpl_execution_time / 3600 * total_n_proc
 
     for component in model_names:
         file_out = path_csv + component
@@ -355,7 +361,9 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         total_time_in_cpl[component] = total_interpo[component] + total_mpi_put[component] + total_mpi_get[component]
         percentual_time_in_cpl[component] = (total_time_in_cpl[component]/cpl_execution_time) * 100
         coupling_time_cost[component] = (total_time_in_cpl[component] / 3600) * n_proc[component]
-        
+
+        percentual_cpl_cost[component] = coupling_time_cost[component] / cpl_execution_cost * 100
+
         out_file.write("\n\u03A3,%.3g,%.3g,%.3g,%.3g" %
                        (total_mpi_get[component], total_interpo[component], total_mpi_put[component], total_time_in_cpl[component]))
         out_file.write("\n\n-------------------------\n\n")
@@ -396,36 +404,35 @@ def write_results(model_names, field_frames, final_field_results, all_component_
                           % (total_time_in_cpl[component], percentual_time_in_cpl[component]))
         out_summary.write("\nWaiting time: %.3f (%.2f%%)"
                           % (total_mpi_get[component], percentual_mpi_get[component]))
-        out_summary.write("\nInterpolating time: %.3f (%.2f%%)"
+        out_summary.write("\nInterpolation time: %.3f (%.2f%%)"
                           % (total_interpo[component], percentual_interpo[component]))
         out_summary.write("\nCoupled component cost (coupled time (h) * num_proc): %.3f" % component_cost[component])
         out_summary.write("\nComponent cost (component time (h) * num_proc): %.3f" % component_exe_cost[component])
         out_summary.write("\nCoupling cost (coupling time (h) * num_proc): %.3f" % coupling_time_cost[component])
-        out_summary.write("\nWaiting cost (MPI_get (h) * num_proc): %.3f" % mpi_get_cost[component])
-        out_summary.write("\nInterpolation cost (h) * num_proc): %.3f" % interpo_cost[component])
+        out_summary.write("\nWaiting cost (Waiting time (h) * num_proc): %.3f" % mpi_get_cost[component])
+        out_summary.write("\nInterpolation cost (Interpolation time (h) * num_proc): %.3f" % interpo_cost[component])
+        out_summary.write("\nPercentual coupling cost (component coupling cost / coupled execution cost): %.3f%%"
+                          % percentual_cpl_cost[component])
 
         out_summary.write("\n\n%s SYPD: %.3f" % (component, sypd[component]))
         out_summary.write("\n%s CHPSY: %.3f" % (component, chpsy[component]))
         out_summary.write("\n\n-------------------------\n\n")
 
-    # TODO: cpl cost printing wrong value
-    total_n_proc = sum(n_proc.values())
     cpl_cost = 1 - sum(component_exe_cost.values()) / ((cpl_execution_time / 3600) * total_n_proc)
     out_summary.write("\nTotal coupling cost: %.2f%%" % (cpl_cost * 100))
+    out_summary.write("\nTotal coupling execution cost (execution time (h) * num_proc): %.2f" % cpl_execution_cost)
     cpl_sypd = (simulated_time / 365) / cpl_execution_time
     out_summary.write("\nCoupled SYPD: %.2f" % cpl_sypd)
     cpl_chpsy = total_n_proc * (24 / cpl_sypd)
     out_summary.write("\nCoupled CHPSY: %.2f" % cpl_chpsy)
     out_summary.close()
 
-
     # Table of results
     l_frames = []
-    # TODO: frame bugged. Not working!
     for component in model_names:
         frame = {'nproc': n_proc[component], 'number_ts': number_of_ts[component], 'exec_time': component_exe_time[component],
                  'waiting_time': total_mpi_get[component], 'interpo_time': total_interpo[component],
-                 'SYPD': sypd[component], 'CHPSY': chpsy[component], 'cpl_cost': component_exe_cost[component]}
+                 'SYPD': sypd[component], 'CHPSY': chpsy[component], 'cpl_cost': percentual_cpl_cost[component]}
         tmp_df = pd.DataFrame(frame, index=[component])
         l_frames.append(tmp_df)
 
@@ -438,8 +445,12 @@ def write_results(model_names, field_frames, final_field_results, all_component_
     table_df = pd.concat(l_frames, axis=0, ignore_index=False)
     table_df[['nproc', 'number_ts']] = table_df[['nproc', 'number_ts']].astype(int)
     table_out = open(path_csv + 'table.csv', mode='w')
-    table_df.to_csv(table_out, float_format='%.2f')
+    table_df.to_csv(table_out, float_format='%.3f')
     table_out.close()
+
+    print("\nCoupled SYPD: %.3f" % cpl_sypd)
+    print("Coupled CHPSY: %.3f" % cpl_chpsy)
+    print("Coupling cost: %.3f%%" % (cpl_cost * 100))
 
     sypd["Coupled"] = cpl_sypd
     return sypd
