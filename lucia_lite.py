@@ -19,8 +19,8 @@ def main():
         exp_cfg = exp_cfg + "/"
 
     data_path = "./" + exp_cfg
-    path_csv = './csv_results_lite/' + exp_cfg + "2"
-    path_plots = './plots_lite/' + exp_cfg + "2"
+    path_csv = './csv_results_lite/' + exp_cfg
+    path_plots = './plots_lite/' + exp_cfg
 
     if not os.path.exists(data_path):
         print("No input data provided. Check data path and exp_cfg variable. Current data_path: " + data_path)
@@ -28,12 +28,12 @@ def main():
 
     print(exp_cfg)
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    ignore_init_ts = 34
+    ignore_init_ts = 0
     ignore_end_ts = 0
-    print("Removing first %i and last %i timesteps of the execution" % (ignore_init_ts, ignore_end_ts))
+    print("Removing first %i and last %i coupling steps of the execution" % (ignore_init_ts, ignore_end_ts))
 
     # Specify the step to use to read the lucia files (1 to read all files, 10 to read every 10 files, etc)
-    read_files_factor = 10
+    read_files_factor = 5
     print("Reading one every %i files" % read_files_factor)
 
     # Create directories where outputs will be stored. Skip if already exist.
@@ -72,12 +72,12 @@ def main():
 
     most_periodic_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
     if number_ts_executed[most_periodic_coupled_component] <= (ignore_init_ts + ignore_end_ts):
-        print("Error: more timesteps to ignore than simulated! Check ignore_init/end_ts values.")
+        print("Error: more coupling steps to ignore than simulated! Check ignore_init/end_ts values.")
         sys.exit(1)
     first_sim_ts = ts_ids[most_periodic_coupled_component][ignore_init_ts]
     last_sim_ts = ts_ids[most_periodic_coupled_component][-(ignore_end_ts+1)]
 
-    print("Only timesteps between", max(0, first_sim_ts), "and", last_sim_ts,
+    print("Only coupling steps between", max(0, first_sim_ts), "and", last_sim_ts,
           "(included) are taken into account for the study")
 
     for component in model_names:
@@ -90,7 +90,7 @@ def main():
         data_df, fields_df, num_files, num_files_cpl, n_ts = read_data(component_id, first_sim_ts, last_sim_ts,
                                                                        read_files_factor, data_path)
 
-        print("%s has executed %d timesteps. Only %d are taken into account for the study"
+        print("%s has executed %d coupling steps. Only %d are taken into account for the study"
               % (component, number_ts_executed[component], n_ts))
         print("%s has used %d MPI processes. Only %d are used for the study" % (component, num_files, num_files_cpl))
 
@@ -138,7 +138,7 @@ def main():
     show_plots(model_names, final_field_results, cpl_execution_time,
                total_dependencies, sypd, chpsy, path_plots)
 
-    print("\nOutput in \"plots\" and \"csv_results_lite\" directories")
+    print("\nLUCIA results in %s and %s directories" % (path_plots, path_csv))
 
     return 0
 
@@ -503,4 +503,4 @@ def show_plots(model_names, data_fields, cpl_execution_time, total_dependencies,
 start = time.time()
 main()
 end = time.time()
-print("Total time spent (s) : ", end - start)
+print("Total time spent in LUCIA (s) : ", end - start)
