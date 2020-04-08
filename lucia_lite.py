@@ -18,9 +18,9 @@ def main():
     if exp_cfg[-1] != "/":
         exp_cfg = exp_cfg + "/"
 
-    data_path = "./../data/" + exp_cfg
-    path_csv = './csv_results_lite/' + exp_cfg
-    path_plots = './plots_lite/' + exp_cfg
+    data_path = "./" + exp_cfg
+    path_csv = './csv_results_lite/' + exp_cfg + "2"
+    path_plots = './plots_lite/' + exp_cfg + "2"
 
     if not os.path.exists(data_path):
         print("No input data provided. Check data path and exp_cfg variable. Current data_path: " + data_path)
@@ -28,12 +28,12 @@ def main():
 
     print(exp_cfg)
     # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
-    ignore_init_ts = 0
+    ignore_init_ts = 34
     ignore_end_ts = 0
     print("Removing first %i and last %i timesteps of the execution" % (ignore_init_ts, ignore_end_ts))
 
     # Specify the step to use to read the lucia files (1 to read all files, 10 to read every 10 files, etc)
-    read_files_factor = 7
+    read_files_factor = 10
     print("Reading one every %i files" % read_files_factor)
 
     # Create directories where outputs will be stored. Skip if already exist.
@@ -131,12 +131,12 @@ def main():
                                all_component_dependencies, total_dependencies)
 
     # Write to CSV
-    sypd = write_results(model_names, field_frames, final_field_results, all_component_dependencies,
+    sypd, chpsy = write_results(model_names, field_frames, final_field_results, all_component_dependencies,
                          cpl_execution_time, n_proc, simulated_time, number_of_ts, path_csv)
 
     # Create plots
     show_plots(model_names, final_field_results, cpl_execution_time,
-               total_dependencies, sypd, path_plots)
+               total_dependencies, sypd, chpsy, path_plots)
 
     print("\nOutput in \"plots\" and \"csv_results_lite\" directories")
 
@@ -453,14 +453,15 @@ def write_results(model_names, field_frames, final_field_results, all_component_
     print("Coupling cost: %.3f%%" % (cpl_cost * 100))
 
     sypd["Coupled"] = cpl_sypd
-    return sypd
+    chpsy["Coupled"] = cpl_chpsy
+    return sypd, chpsy
 
 
-def show_plots(model_names, data_fields, cpl_execution_time, total_dependencies, sypd, path_plots):
+def show_plots(model_names, data_fields, cpl_execution_time, total_dependencies, sypd, chpsy, path_plots):
 
     for component in model_names:
         # Total component/coupling time
-        names = ['component_exe_time', 'interp', "Oasis_put", "Oasis_get"]
+        names = ['useful', 'interp', "Oasis_put", "Oasis_get"]
         total_component_exe_time = cpl_execution_time - data_fields[component].Total.sum()
         total_interp = data_fields[component].Interpolation.sum()
         total_mpi_put = data_fields[component].MPI_put.sum()
@@ -483,11 +484,19 @@ def show_plots(model_names, data_fields, cpl_execution_time, total_dependencies,
     fig3, ax3 = plt.subplots(figsize=(4, 3))
     if "RNFMAP" in list(sypd.keys()):
         del sypd["RNFMAP"]
+    if "RNFMAP" in list(chpsy.keys()):
+        del chpsy["RNFMAP"]
+
+    # Plot SYPD
     ax3.bar(list(sypd.keys()), list(sypd.values()), width=0.5)
     ax3.set_ylabel("SYPD")
     ax3.set_title("SYPD per component and coupled")
     fig3.savefig(path_plots + 'SYPD.png')
 
+    # Plot CHPSY
+    ax3.bar(list(chpsy.keys()), list(chpsy.values()), width=0.5, color='g')
+    ax3.set_title("CHPSY per component and coupled")
+    fig3.savefig(path_plots + 'CHPSY.png')
 
 
 # Run
