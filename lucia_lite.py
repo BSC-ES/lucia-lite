@@ -10,7 +10,7 @@ import sys
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "IFS_NEMO_TM5/"
+    exp_cfg = "256IFS_192NEMO_100LPJG_1x45TM5"
     # Optional passing cfg as argument to the script
     if len(sys.argv) == 2:
         exp_cfg = sys.argv[1]
@@ -18,7 +18,7 @@ def main():
     if exp_cfg[-1] != "/":
         exp_cfg = exp_cfg + "/"
 
-    data_path = "./../data/" + exp_cfg
+    data_path = r"C:\Users\PC\AppData\Local\Packages\CanonicalGroupLimited.UbuntuonWindows_79rhkp1fndgsc\LocalState\rootfs\home\sergi\lucia_results" + "\\" + exp_cfg
     path_csv = './csv_results_lite/' + exp_cfg
     path_plots = './plots_lite/' + exp_cfg
 
@@ -145,9 +145,11 @@ def main():
 
 def get_info_master(component_number, data_path):
 
-    number = f"{component_number:02d}"
-    file_name = data_path + "lucia." + number + ".000000"
-    df = pd.read_csv(file_name,
+    component_id = f"{component_number:02d}"
+    master_file_name = "lucia." + component_id + ".000000"
+    file_name = glob.glob1(data_path, master_file_name)[0]
+    full_name = data_path + file_name
+    df = pd.read_csv(full_name,
                      names=["Balance", "Timestep", "Field", "Order", "Action", "Time"],
                      delim_whitespace=True,
                      dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
@@ -163,7 +165,8 @@ def get_info_master(component_number, data_path):
 def read_data(component_id, first_sim_ts, last_sim_ts, read_files_factor, data_path):
     list_of_data = []
     files_to_read = []
-    input_files = glob.glob(data_path + "lucia." + component_id + ".*")
+    file_names = "lucia." + component_id + ".*"
+    input_files = glob.glob1(data_path, file_names)
     input_files.sort()
     num_files = len(input_files)
     for i in range(0, num_files, read_files_factor):
@@ -175,12 +178,13 @@ def read_data(component_id, first_sim_ts, last_sim_ts, read_files_factor, data_p
         if count == math.ceil(num_files_to_read * perc/100):
             print(int(math.ceil(perc)), "%..", sep='', end='', flush=True)
             perc += 10
-        df = pd.read_csv(file_name,
+        full_name = data_path + file_name
+        df = pd.read_csv(full_name,
                          names=["Balance", "Timestep", "Field", "Order", "Action", "Time"],
                          delim_whitespace=True,
                          dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
                                 'Time': float}).iloc[:, 1:]
-        if file_name == data_path + "lucia." + component_id + ".000000":
+        if file_name == "lucia." + component_id + ".000000":
             # Get component name
             fields, data_f = prepare_dataframe(df)
             data_f, number_of_ts = delete_irregular_ts(data_f, first_sim_ts, last_sim_ts)
