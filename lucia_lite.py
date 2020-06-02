@@ -12,17 +12,18 @@ from datetime import datetime, timedelta
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    #exp_cfg = "256IFS_192NEMO_100LPJG_1x45TM5"
+    # "256IFS_192NEMO_100LPJG_1x45TM5" "336IFS_144NEMO_no-output_t1" 96IFS_1x45TM5_tunning_t1
+    exp_cfg = "336IFS_144NEMO_no-output_t1"
     # Optional passing cfg as argument to the script
-    #if len(sys.argv) == 2:
-    #    exp_cfg = sys.argv[1]
+    if len(sys.argv) == 2:
+        exp_cfg = sys.argv[1]
 
-    #if exp_cfg[-1] != "/":
-    #    exp_cfg = exp_cfg + "/"
+    if exp_cfg[-1] != "/":
+        exp_cfg = exp_cfg + "/"
 
     # Set path to data and folders to save the results of Lucia
-    #data_path = 'C:/Users/PC/PycharmProjects/data/' + exp_cfg
-    data_path = './'
+    #data_path = './'
+    data_path = 'C:/Users/PC/PycharmProjects/data/' + exp_cfg
     csv_path = './lucia_lite_results/'
     plots_path = './lucia_lite_plots/'
 
@@ -33,18 +34,18 @@ def main():
 
     # Specify the number of coupling steps that will be considered as init and end, therefore, ignored for the study
     # Natural number
-    ignore_init_ts = 8
-    ignore_end_ts = 0
+    ignore_init_ts = 30
+    ignore_end_ts = 30
     print("Removing first %i and last %i coupling steps of the execution" % (ignore_init_ts, ignore_end_ts))
 
     # Specify the amount of files to read (1/read_files_factor: 1 to read all files, 10 to read every 10 files, etc)
     # Natural number > 0
-    read_files_factor = 1000
+    read_files_factor = 10
     print("Reading one every %i files" % read_files_factor)
 
     # Number of coupling steps to print for NEMO and IFS (hint: use between 32 and 128)
     # Natural number
-    num_ts_print = 75
+    num_ts_print = 50
     print("%d timesteps will be analysed" % num_ts_print)
 
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
@@ -609,7 +610,7 @@ def show_plots(model_names, final_field_results, cpl_execution_time, timesteps, 
 
         # Plot component dependencies
         all_component_dependencies[component].plot.bar(ax=ax2[c], stacked=True, legend=False, title=component,
-                                                       color=['C2', 'C8', 'C1'])
+                                                       color=['C8', 'C2', 'C1'])
 
         # Old lucia measurements
         Cn = total_component_exe_time[component] + total_interpo[component]
@@ -628,7 +629,7 @@ def show_plots(model_names, final_field_results, cpl_execution_time, timesteps, 
     ax2[0].set_ylabel("time (s)")
     fig2.tight_layout()
     fig2.suptitle('Dependencies between components', y=1.05)
-    fig2.savefig(plots_path + 'test.png', bbox_inches='tight')
+    fig2.savefig(plots_path + 'dependencies.png', bbox_inches='tight')
 
     # Stacked plot of all components
     fig3, ax3 = plt.subplots(figsize=(len(model_names) * 2, 3))
