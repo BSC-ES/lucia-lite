@@ -12,18 +12,17 @@ from datetime import datetime, timedelta
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    # "256IFS_192NEMO_100LPJG_1x45TM5" "336IFS_144NEMO_no-output_t1" 96IFS_1x45TM5_tunning_t1
-    exp_cfg = "256IFS_192NEMO_100LPJG_1x45TM5"
+    #exp_cfg = "256IFS_192NEMO_100LPJG_1x45TM5"
     # Optional passing cfg as argument to the script
-    if len(sys.argv) == 2:
-        exp_cfg = sys.argv[1]
+    #if len(sys.argv) == 2:
+    #    exp_cfg = sys.argv[1]
 
-    if exp_cfg[-1] != "/":
-        exp_cfg = exp_cfg + "/"
+    #if exp_cfg[-1] != "/":
+    #    exp_cfg = exp_cfg + "/"
 
     # Set path to data and folders to save the results of Lucia
-    #data_path = './'
-    data_path = 'C:/Users/PC/PycharmProjects/data/' + exp_cfg
+    #data_path = 'C:/Users/PC/PycharmProjects/data/' + exp_cfg
+    data_path = './'
     csv_path = './lucia_lite_results/'
     plots_path = './lucia_lite_plots/'
 
