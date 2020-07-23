@@ -1,16 +1,19 @@
 import pandas as pd
+import numpy as np
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 import glob
 import os
 import time
-import math
 import sys
+import math
+mpl.use('Agg')
 
 
 def main():
 
-    # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots) IFS_NEMOp_TM5c_lpjg_test
-    exp_cfg = "256IFS_192NEMO_100LPJG_1x45TM5"
+    # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
+    exp_cfg = "48IFS_48NEMO_no-output_t1"
     # Optional passing cfg as argument to the script
     if len(sys.argv) == 2:
         exp_cfg = sys.argv[1]
@@ -18,90 +21,135 @@ def main():
     if exp_cfg[-1] != "/":
         exp_cfg = exp_cfg + "/"
 
-    data_path = r"C:\Users\PC\AppData\Local\Packages\CanonicalGroupLimited.UbuntuonWindows_79rhkp1fndgsc\LocalState\rootfs\home\sergi\lucia_results" + "\\" + exp_cfg
-    path_csv = './csv_results_lite/' + exp_cfg
-    path_plots = './plots_lite/' + exp_cfg
+    # Set path to data and folders to save the results of Lucia
+    # data_path = './'
+    data_path = 'C:/Users/PC/PycharmProjects/data/' + exp_cfg
+    csv_path = './lucia_lite_results/'
+    plots_path = './lucia_lite_plots/'
 
+    # Check data_path is correct
     if not os.path.exists(data_path):
-        print("No input data provided. Check data path and exp_cfg variable. Current data_path: " + data_path)
+        print("No input data provided. Current data_path: " + data_path)
         return 0
 
-    print(exp_cfg)
-    # Specify the number of timesteps that will be considered as init and end, therefore, ignored for the study
+    # Specify if what method you want to use (string): "minmax" or "average"
+    method = "average"
+
+    # Specify the number of coupling steps that will be considered as init and end, therefore, ignored for the study
+    # Natural number
     ignore_init_ts = 0
     ignore_end_ts = 0
-    print("Removing first %i and last %i timesteps of the execution" % (ignore_init_ts, ignore_end_ts))
+    print("Removing first %i and last %i coupling steps of the execution" % (ignore_init_ts, ignore_end_ts))
 
-    # Specify the step to use to read the lucia files (1 to read all files, 10 to read every 10 files, etc)
-    read_files_factor = 7
+    # Specify the amount of files to read (1/read_files_factor: 1 to read all files, 10 to read every 10 files, etc)
+    # Natural number (> 0)
+    read_files_factor = 1
     print("Reading one every %i files" % read_files_factor)
 
-    # Create directories where outputs will be stored. Skip if already exist.
-    os.makedirs(path_csv, exist_ok=True)
-    os.makedirs(path_plots, exist_ok=True)
+    # Number of coupling steps to print for NEMO and IFS (hint: use between 32 and 128)
+    # Natural number
+    num_ts_print = 50
+    print("%d timesteps will be analysed" % num_ts_print)
 
+    # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
+    # "AMIPFORC", "RNFMAP", "lpjg"
+    components_to_ignore = ["AMIPFORC", "xios.x"]
+    print("Ignoring components: ", components_to_ignore)
+
+    # Create directories where outputs will be stored. Skip if already exist.
+    os.makedirs(csv_path, exist_ok=True)
+    os.makedirs(plots_path, exist_ok=True)
+
+    # Get the number of components used
     number_of_components = len(glob.glob(data_path + "lucia.??.000000"))
 
+    # Variables declaration
     model_names = []
-
     field_frames = {}
     n_proc = {}
-    n_proc_cpl = {}
+    n_files_read_cpl = {}
     final_field_results = {}
     all_component_dependencies = {}
     total_dependencies = {}
-    number_of_ts = {}
+    number_cpl_ts = {}
     number_ts_executed = {}
     data = {}
     fields = {}
     component_ids = {}
     ts_ids = {}
+    timesteps = {}
 
-    # Read master files to get useful information
+    # Get information from all components by reading only the master file
     for component_number in range(1, number_of_components + 1):
 
+        component_id = "%02d" % component_number
         # Get component name and number of ts executed from the master
-        component, number_ts, ts = get_info_master(component_number, data_path)
+        component_name, fields_df, number_ts, ts = get_info_master(component_id, data_path)
 
-        if number_ts == 0:
+        # Skyp components that do not communicate with OASIS
+        if component_name in components_to_ignore:
             continue
-        number_ts_executed[component] = number_ts
-        model_names.append(component)
-        component_ids[component] = f"{component_number:02d}"
-        ts_ids[component] = ts
+        if number_ts == 0:
+            print("Component %s does not communicate with OASIS but it is taken into account for the CHPSY. "
+                  "Use components_to_ignore parameter if you want it otherwise." % component_name)
+            file_names = "lucia." + component_id + ".*"
+            input_files = glob.glob1(data_path, file_names)
+            n_proc[component_name] = len(input_files)
+            continue
+        # Store the number of coupling steps, model name, component_id and coupling steps ids only if the component
+        # communicates with OASIS
+        component_ids[component_name] = component_id
+        model_names.append(component_name)
+        fields[component_name] = fields_df
+        number_ts_executed[component_name] = number_ts
+        ts_ids[component_name] = ts
 
-    most_periodic_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
-    if number_ts_executed[most_periodic_coupled_component] <= (ignore_init_ts + ignore_end_ts):
-        print("Error: more timesteps to ignore than simulated! Check ignore_init/end_ts values.")
-        sys.exit(1)
-    first_sim_ts = ts_ids[most_periodic_coupled_component][ignore_init_ts]
-    last_sim_ts = ts_ids[most_periodic_coupled_component][-(ignore_end_ts+1)]
+    # The component that communicates more frequently with OASIS is used as a base component to check that the
+    # parameters to ignore coupling steps (ignore_init_ts and ignore_end_ts) are feasible and to set the first and last
+    # coupling steps ids of the coupled execution
+    most_frequent_coupled_component = max(number_ts_executed, key=number_ts_executed.get)
+    if number_ts_executed[most_frequent_coupled_component] <= (ignore_init_ts + ignore_end_ts):
+        sys.exit("\nERROR: more coupling steps to ignore than simulated! Check ignore_init_ts and ignore_end_ts values.")
+    first_ts_id = ts_ids[most_frequent_coupled_component][ignore_init_ts]
+    last_ts_id = ts_ids[most_frequent_coupled_component][-(ignore_end_ts + 1)]
+    print("The max number of coupling steps executed is %d by component %s."
+          % (number_ts_executed[most_frequent_coupled_component], most_frequent_coupled_component))
+    print("Only coupling steps between %d and %d (%s , %s) are taken into account for the study. "
+          % (first_ts_id, last_ts_id, pd.to_timedelta(first_ts_id, unit='s'), pd.to_timedelta(last_ts_id, unit='s')))
+    if (ignore_init_ts + num_ts_print) >= number_ts_executed[most_frequent_coupled_component]:
+        sys.exit("\nERROR: More coupling steps to analyze than the ones executed. Try reducing 'num_ts_print'.")
+    last_ts_study = ts_ids[most_frequent_coupled_component][ignore_init_ts + num_ts_print]
 
-    print("Only timesteps between", max(0, first_sim_ts), "and", last_sim_ts,
-          "(included) are taken into account for the study")
-
+    # Get number of coupling steps executed by the Master process and the coupling steps that will be studied in detail
+    # and shown as a plot.
+    ts_ids_to_study = []
     for component in model_names:
+        valid_ts = ts_ids[component][(ts_ids[component] >= first_ts_id) & (ts_ids[component] <= last_ts_id)]
+        number_cpl_ts[component] = len(valid_ts)
+        tmp = ts_ids[component][(ts_ids[component] >= first_ts_id) & (ts_ids[component] <= last_ts_study)]
+        ts_ids_to_study = list(set(ts_ids_to_study) | set(tmp))
+    ts_ids_to_study.sort()
 
-        print("\nReading %s: " % component, end='')
-
-        component_id = component_ids[component]
-
+    total_n_proc_cpl_components = 0
+    # Read OASIS log files
+    for component in model_names:
         # Read data form lucia files
-        data_df, fields_df, num_files, num_files_cpl, n_ts = read_data(component_id, first_sim_ts, last_sim_ts,
-                                                                       read_files_factor, data_path)
-
-        print("%s has executed %d timesteps. Only %d are taken into account for the study"
-              % (component, number_ts_executed[component], n_ts))
+        print("\nReading %s: " % component, end='')
+        data_df, num_files, num_files_cpl = read_data(component_ids[component], first_ts_id,
+                                                      last_ts_id, read_files_factor, data_path)
+        print("%s has executed %d coupling steps. Only %d are taken into account for the study"
+              % (component, number_ts_executed[component], number_cpl_ts[component]))
         print("%s has used %d MPI processes. Only %d are used for the study" % (component, num_files, num_files_cpl))
 
+        # Store data read from files. Calculated the number of files read and the number of files that actually
+        # communicate with OASIS
         n_proc[component] = num_files
-        n_proc_cpl[component] = num_files_cpl
-        number_of_ts[component] = n_ts
+        total_n_proc_cpl_components += num_files
+        n_files_read_cpl[component] = num_files_cpl
         data[component] = data_df
-        fields[component] = fields_df
 
+    # Store fields information
     for component in model_names:
-
         # DataFrame to store the Fields. Rename cols
         fields_received = fields[component][fields[component].Operation == 'RC']
         fields_sent = fields[component][fields[component].Operation == 'SN']
@@ -112,45 +160,62 @@ def main():
         # Store the component data to main structures
         field_frames[component] = df
 
-    # Since all components are running in parallel, we choose to use the most periodic coupled
-    # component execution time as common.
-    # Care! this is after delete_irregular_ts and not the total execution time of the experiment
-    cpl_execution_time = data[most_periodic_coupled_component].iloc[-1].Time - \
-                         data[most_periodic_coupled_component].iloc[0].Time
-    ts = data[most_periodic_coupled_component].Timestep.unique()
+    # Since all components are running in parallel, the most periodic coupled component is used to get the
+    # coupled execution time.
+    # Care! This is after delete_init_end_ts and may not correspond to the total execution time of the experiment if
+    # ignore_init_ts and/or ignore_end_ts are != 0
+    cpl_execution_time = data[most_frequent_coupled_component].iloc[-1].Time - \
+                         data[most_frequent_coupled_component].iloc[0].Time
+    ts = data[most_frequent_coupled_component].Timestep.unique()
     simulated_time = ts[-1] - ts[0]
+    last_coupling_step_to_analyse = ts[num_ts_print]
 
     # Find the field interchanges between components. Stored in field_frames
     get_coupling_interchanges(field_frames, model_names)
 
+    if not True:  # method == "minmax":
+        main_minmax_computation(model_names, data, n_files_read_cpl, final_field_results)
     # Get MPI_get, Interpo and MPI_put average time during the run per Field
-    main_computation(model_names, data, n_proc_cpl, final_field_results)
-
+    if method == "average":
+        main_average_computation(model_names, data, n_files_read_cpl, final_field_results)
     # Find dependencies between components
-    get_component_dependencies(model_names, field_frames, final_field_results, cpl_execution_time,
+    get_component_dependencies(model_names, field_frames, final_field_results,
                                all_component_dependencies, total_dependencies)
 
-    # Write to CSV
-    sypd = write_results(model_names, field_frames, final_field_results, all_component_dependencies,
-                         cpl_execution_time, n_proc, simulated_time, number_of_ts, path_csv)
+    # Measure the time spent in each coupling step
+    if num_ts_print > 0:
+        ts_lengths = {}
+        last_ts = {}
+        # Get the length of each coupling
+        for component in model_names:
+            ts_lengths[component], last_ts[component] = get_ts_length(data[component], ts_ids_to_study, component)
+        last_ts_idx = min(last_ts.values())
+        # Get waiting, interpo and send time per coupling step
+        for component in model_names:
+            ts_ids_to_study = [x for x in ts_ids_to_study if x <= last_ts_idx]
+            timesteps[component] = get_timesteps(
+               data[component], ts_lengths[component], ts_ids_to_study, n_files_read_cpl[component])
+
+        # Write to CSV
+
+    sypd, chpsy = write_results(model_names, field_frames, final_field_results, all_component_dependencies,
+                                cpl_execution_time, n_proc, total_n_proc_cpl_components, simulated_time, number_cpl_ts, csv_path)
 
     # Create plots
-    show_plots(model_names, final_field_results, cpl_execution_time,
-               total_dependencies, sypd, path_plots)
+    show_plots(model_names, final_field_results, cpl_execution_time, timesteps, num_ts_print,
+               all_component_dependencies, sypd, chpsy, plots_path)
 
-    print("\nOutput in \"plots\" and \"csv_results_lite\" directories")
+    print("\nLUCIA results in %s and %s directories" % (plots_path, csv_path))
 
     return 0
 
 
-def get_info_master(component_number, data_path):
-
-    component_id = f"{component_number:02d}"
+def get_info_master(component_id, data_path):
     master_file_name = "lucia." + component_id + ".000000"
     file_name = glob.glob1(data_path, master_file_name)[0]
     full_name = data_path + file_name
     df = pd.read_csv(full_name,
-                     names=["Balance", "Timestep", "Field", "Order", "Action", "Time"],
+                     names=["Balance", "Timestep", "Field_id", "Order", "Action", "Time"],
                      delim_whitespace=True,
                      dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
                             'Time': float}).iloc[:, 1:]
@@ -159,10 +224,10 @@ def get_info_master(component_number, data_path):
     ts = data.Timestep.unique()
     n_ts = len(ts)
 
-    return component_name, n_ts, ts
+    return component_name, fields, n_ts, ts
 
 
-def read_data(component_id, first_sim_ts, last_sim_ts, read_files_factor, data_path):
+def read_data(component_id, first_ts_id, last_ts_id, read_files_factor, data_path):
     list_of_data = []
     files_to_read = []
     file_names = "lucia." + component_id + ".*"
@@ -175,37 +240,30 @@ def read_data(component_id, first_sim_ts, last_sim_ts, read_files_factor, data_p
     num_files_to_read = len(files_to_read)
     perc = 10
     for count, file_name in enumerate(files_to_read):
-        if count == math.ceil(num_files_to_read * perc/100):
+        if count == math.ceil(num_files_to_read * perc / 100):
             print(int(math.ceil(perc)), "%..", sep='', end='', flush=True)
             perc += 10
         full_name = data_path + file_name
         df = pd.read_csv(full_name,
-                         names=["Balance", "Timestep", "Field", "Order", "Action", "Time"],
+                         names=["Balance", "Timestep", "Field_id", "Order", "Action", "Time"],
                          delim_whitespace=True,
                          dtype={'Timestep': str, 'Field': str, 'Order': str, 'Action': str,
                                 'Time': float}).iloc[:, 1:]
-        if file_name == "lucia." + component_id + ".000000":
-            # Get component name
-            fields, data_f = prepare_dataframe(df)
-            data_f, number_of_ts = delete_irregular_ts(data_f, first_sim_ts, last_sim_ts)
+        _, data_df = prepare_dataframe(df)
+        # In case only the master process communicates with Oasis
+        if not data_df.empty:
+            data_df, _ = delete_init_end_ts(data_df, first_ts_id, last_ts_id)
             num_files_cpl += 1
-        else:
-            _, data_f = prepare_dataframe(df)
-            # In case only the master process communicates with Oasis
-            if not data_f.empty:
-                data_f, _ = delete_irregular_ts(data_f, first_sim_ts, last_sim_ts)
-                num_files_cpl += 1
 
-        list_of_data.append(data_f)
+        list_of_data.append(data_df)
     print("100%")
     # Concat the data from all MPI slave processes.
     data_df = pd.concat(list_of_data, axis=0, ignore_index=True)
 
-    return data_df, fields, num_files, num_files_cpl, number_of_ts
+    return data_df, num_files, num_files_cpl
 
 
 def prepare_dataframe(data_in):
-
     # Separate header from data
     is_head = data_in['Time'].isna()
     head = data_in[is_head].copy()  # Full copy to avoid warning when changing column datatype
@@ -215,33 +273,108 @@ def prepare_dataframe(data_in):
     fields = head[pd.notnull(head.Order)].copy()
     fields.rename(index=str, columns={"Timestep": "Operation", "Order": "Fields", "Time": "Destination"}, inplace=True)
     del fields["Action"]
-    fields.Field = fields.Field.astype(int)
+    fields.Field_id = fields.Field_id.astype(int)
 
-    # is_mpi = data[data.Action == "MPI"].copy(deep=False)
-    # is_mpi.Action = is_mpi.Action + "_" + is_mpi.Time
-    # is_mpi.Time = is_mpi.Extra
-    # data.update(is_mpi)
-    # # del data.Extra
-
-    data[["Timestep", "Field"]] = data[["Timestep", "Field"]].astype(int)
+    data[["Timestep", "Field_id"]] = data[["Timestep", "Field_id"]].astype(int)
 
     return fields, data
 
 
-def delete_irregular_ts(data, first_sim_ts, last_sim_ts):
-
-    new_data = data[data.Timestep.between(first_sim_ts, last_sim_ts)]
+# Ignore irregular ts from the initialization and finalization of the execution
+def delete_init_end_ts(data, first_ts_id, last_ts_id):
+    new_data = data[data.Timestep.between(first_ts_id, last_ts_id)]
     ts = new_data.Timestep.unique()
-    number_of_ts = len(ts)
+    number_cpl_ts = len(ts)
 
-    return new_data, number_of_ts
+    return new_data, number_cpl_ts
+
+
+# Get the total time of each timestep (component + coupling time) by computing the difference between the start time of
+# each one
+def get_ts_length(data, ts_ids, component):
+    time_start_ts = []
+    ts_as_index = []
+    for ts in ts_ids:
+        data_ts = data[data.Timestep == ts]
+        if not data_ts.empty:
+            first_op = data_ts.iloc[0]
+            first_ts_op_mk = (data_ts.Field_id == first_op.Field_id) & \
+                             (data_ts.Order == first_op.Order) & \
+                             (data_ts.Action == first_op.Action)
+            ts_start_time = data_ts[first_ts_op_mk].Time.values.mean()
+            time_start_ts.append(ts_start_time)
+            ts_as_index.append(ts)
+
+    if len(ts_as_index) < 2:
+        sys.exit("\nERROR: Component %s does not have enough information to provide the detailed analysis per coupling step."
+                 "\nTry increasing the 'num_ts_print' or adding this component "
+                 "to the list 'components_to_ignore'" % component)
+    res = [y - x for x, y in zip(time_start_ts, time_start_ts[1:])]
+    ts_lengths = pd.DataFrame(res, index=ts_as_index[:-1])
+    last_ts = ts_as_index[-2]
+    return ts_lengths, last_ts
+
+
+# Get information per ts for regular component
+def get_timesteps(data, ts_lengths, ts_ids, n_files_read_cpl):
+    li = []
+    lminmax = []
+    lstd = []
+    for ts in ts_ids:
+        data_ts = data[data.Timestep == ts]
+        if not data_ts.empty and ts in ts_lengths.index:
+            # Waiting (Oasis_Get)
+            before = data_ts[(data_ts.Action == "MPI_get") & (data_ts.Order == "Before")]
+            after = data_ts[(data_ts.Action == "MPI_get") & (data_ts.Order == "After")]
+            res = after.Time.values - before.Time.values
+            if res.size == 0:
+                waiting_ts_time = 0
+            else:
+                waiting_ts_time = np.sum(res) / n_files_read_cpl
+
+            # Interpolation
+            before = data_ts[(data_ts.Action == "interpo") & (data_ts.Order == "Before")]
+            after = data_ts[(data_ts.Action == "interpo") & (data_ts.Order == "After")]
+            res = after.Time.values - before.Time.values
+            if res.size == 0:
+                interpo_ts_time = 0
+            else:
+                interpo_ts_time = np.sum(res) / n_files_read_cpl
+
+            # Sending (Oasis_Put)
+            before = data_ts[(data_ts.Action == "MPI_put") & (data_ts.Order == "Before")]
+            after = data_ts[(data_ts.Action == "MPI_put") & (data_ts.Order == "After")]
+            res = after.Time.values - before.Time.values
+            if res.size == 0:
+                sending_ts_time = 0
+            else:
+                sending_ts_time = np.sum(res) / n_files_read_cpl
+
+            coupling_ts_time = waiting_ts_time + interpo_ts_time + sending_ts_time
+            component_ts_time = ts_lengths.loc[ts, 0] - coupling_ts_time
+
+            li.append([ts, component_ts_time, waiting_ts_time, interpo_ts_time, sending_ts_time])
+            # lstd.append([ts, get_op_times.std(), component_ts_times.std(), interpo_op_times.std()])
+            # lminmax.append([ts, get_op_times.max(), component_ts_times.max(), interpo_op_times.max()])
+        else:
+            li.append([ts, 0.0, 0.0, 0.0, 0.0])
+
+    # Create timesteps dataframe. Index used as timestep number identifier.
+    timesteps = pd.DataFrame(li, columns=["Timestep", "Component", "Waiting", "Interpolation", "Sending"])
+    timesteps.fillna(0.0, inplace=True)
+    return timesteps
 
 
 def get_coupling_interchanges(field_frames, model_names):
     fields_origin_destiny = pd.concat(field_frames)
-    fields_origin_destiny = fields_origin_destiny.sort_values(by=['Field'])
+    fields_origin_destiny = fields_origin_destiny.sort_values(by=['Field_id'])
     fields_origin_destiny = fields_origin_destiny.reset_index(drop=True)
-    for i in range(0, fields_origin_destiny['Field'].max() * 2, 2):
+    count = fields_origin_destiny.Field_id.value_counts()
+    # Fields that are sent (or received) but not received (or sent). This happens when omitting components
+    unpaired_fields = count[count.values != 2].index.values.astype(int)
+    fields_origin_destiny = fields_origin_destiny[~fields_origin_destiny.Field_id.isin(unpaired_fields)]
+    fields_origin_destiny = fields_origin_destiny.reset_index(drop=True)
+    for i in range(0, len(fields_origin_destiny.Field_id.unique()) * 2, 2):
         fields_origin_destiny.loc[i, 'Destination'] = fields_origin_destiny.loc[i + 1, 'Origin']
         fields_origin_destiny.loc[i + 1, 'Destination'] = fields_origin_destiny.loc[i, 'Origin']
     for component in model_names:
@@ -251,58 +384,98 @@ def get_coupling_interchanges(field_frames, model_names):
 
 
 # Find the time spent in the coupling per field
-def main_computation(model_names, data, n_proc_cpl, final_field_results):
+def main_average_computation(model_names, data, n_files_read_cpl, final_field_results):
     for component in model_names:
-
         data_c = data[component].reset_index(drop=True)
-
         field_data = []
 
-        # iterate for every field
-        for field in data_c.Field.unique():
+        # Iterate for every field_id
+        for field in data_c.Field_id.unique():
             # Get data from a single field and store it on data_field.
-            data_field = data_c[data_c.Field == field]
+            data_field = data_c[data_c.Field_id == field]
 
-            # Masks to filter mpi, interpolation, before and after operations
+            # Masks to filter MPI, interpolation, before and after operations
             is_interp = data_field.Action == 'interpo'
-            is_mpi_put = data_field.Action == 'MPI_put'
-            is_mpi_get = data_field.Action == 'MPI_get'
+            is_sending = data_field.Action == 'MPI_put'
+            is_waiting = data_field.Action == 'MPI_get'
             is_before = data_field.Order == 'Before'
+            is_after = data_field.Order == 'After'
 
             # Compute time spent, update totals and save to list field_data
-            time_interp = data_field[is_interp & ~is_before].Time.values - \
+            time_interp = data_field[is_interp & is_after].Time.values - \
                           data_field[is_interp & is_before].Time
-            time_mpi_put = data_field[is_mpi_put & ~is_before].Time.values - \
-                           data_field[is_mpi_put & is_before].Time
-            time_mpi_get = data_field[is_mpi_get & ~is_before].Time.values - \
-                           data_field[is_mpi_get & is_before].Time
+            time_sending = data_field[is_sending & is_after].Time.values - \
+                           data_field[is_sending & is_before].Time
+            time_waiting = data_field[is_waiting & is_after].Time.values - \
+                           data_field[is_waiting & is_before].Time
 
             # Save results on field_data
-            field_time = (time_interp.sum() + time_mpi_get.sum() + time_mpi_put.sum()) / n_proc_cpl[component]
-            field_data.append((field, time_mpi_get.sum()/n_proc_cpl[component], time_interp.sum()/n_proc_cpl[component],
-                               time_mpi_put.sum()/n_proc_cpl[component], field_time))
+            field_time = (time_interp.sum() + time_waiting.sum() + time_sending.sum()) / n_files_read_cpl[component]
+            field_data.append(
+                (field, time_waiting.sum() / n_files_read_cpl[component], time_interp.sum() / n_files_read_cpl[component],
+                 time_sending.sum() / n_files_read_cpl[component], field_time))
 
         # Save results to a DataFrame
-        final_field_results[component] = pd.DataFrame(field_data, columns=["Field", "MPI_get", "Interpolation",
-                                                                           "MPI_put", "Total"])
+        final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "Waiting", "Interpolation",
+                                                                           "Sending", "Total"])
 
 
-def get_component_dependencies(model_names, field_frames, final_field_results, cpl_execution_time,
-                               all_component_dependencies, total_dependencies):
-
+def main_minmax_computation(model_names, data, n_files_read_cpl, final_field_results):
     for component in model_names:
-        other_components = [x for x in model_names if not x in component]
+        data_c = data[component].reset_index(drop=True)
+        acc_En = acc_Jitter = 0
+        field_data = []
+        field_total_time = field_waiting_time = field_interpo_time = field_send_time = 0
+        # Iterate for every field_id
+        for field in data_c.Field_id.unique():
+            # Get data from a single field and store it on data_field.
+            data_field = data_c[data_c.Field_id == field]
+
+            # Masks to filter MPI, interpolation, before and after operations
+            is_interp = data_field.Action == 'interpo'
+            is_sending = data_field.Action == 'MPI_put'
+            is_waiting = data_field.Action == 'MPI_get'
+            is_before = data_field.Order == 'Before'
+            is_after = data_field.Order == 'After'
+
+            # Compute time spent, update totals and save to list field_data
+
+            first_entering_cpl = data_field[is_waiting & is_before].groupby(["Timestep"])["Time"].min()
+            last_entering_cpl = data_field[is_waiting & is_before].groupby(["Timestep"])["Time"].max()
+            last_leaving_cpl = data_field[is_waiting & is_after].groupby(["Timestep"])["Time"].max()
+            Jitter = sum(last_entering_cpl - first_entering_cpl)
+            En = sum(last_leaving_cpl - last_entering_cpl)
+
+            first_entering_cpl = data_field[is_sending & is_before].groupby(["Timestep"])["Time"].min()
+            last_entering_cpl = data_field[is_sending & is_before].groupby(["Timestep"])["Time"].max()
+            last_leaving_cpl = data_field[is_sending & is_after].groupby(["Timestep"])["Time"].max()
+            Jitter += sum(last_entering_cpl - first_entering_cpl)
+            En += sum(last_leaving_cpl - last_entering_cpl)
+
+            field_data.append((field, En, Jitter))
+            acc_En += En
+            acc_Jitter += Jitter
+
+        # Save results to a DataFrame
+        field_data.append(("Total", acc_En, acc_Jitter))
+        final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "En", "Jitter"])
+
+
+def get_component_dependencies(model_names, field_frames, final_field_results, all_component_dependencies,
+                               total_dependencies):
+    for component in model_names:
+        other_components = [x for x in model_names if x not in component]
         frames = []
         total_value = {}
         for to_component in other_components:
             fields = field_frames[component][field_frames[component].Destination == to_component]
-            fields_id = fields.Field
-            df = final_field_results[component][final_field_results[component].Field.isin(fields_id)]
-            mpi_get_time = df.MPI_get.sum()
+            fields_id = fields.Field_id
+            df = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)]
+            waiting_time = df.Waiting.sum()
             interp_time = df.Interpolation.sum()
-            mpi_put_time = df.MPI_put.sum()
-            total_coupling_time = mpi_get_time + interp_time + mpi_put_time
-            frame = {'MPI_get': mpi_get_time, 'Interpolation': interp_time, 'MPI_put': mpi_put_time}
+            sending_time = df.Sending.sum()
+            total_coupling_time = waiting_time + interp_time + sending_time
+            frame = {'Sending': sending_time, 'Interpolation': interp_time, 'Waiting': waiting_time}
             df2 = pd.DataFrame(frame, index=[to_component])
             frames.append(df2)
             total_value[to_component] = total_coupling_time
@@ -311,82 +484,70 @@ def get_component_dependencies(model_names, field_frames, final_field_results, c
 
 
 def write_results(model_names, field_frames, final_field_results, all_component_dependencies, cpl_execution_time,
-                  n_proc, simulated_time, number_of_ts, path_csv):
-
-    total_mpi_get = {}
+                  n_proc, total_n_proc_cpl_components, simulated_time, number_cpl_ts, csv_path):
+    total_waiting = {}
     total_interpo = {}
-    total_mpi_put = {}
+    total_sending = {}
     component_exe_time = {}
     component_exe_cost = {}
     component_cost = {}
-    coupling_time_cost = {}
-    mpi_get_cost = {}
-    interpo_cost = {}
     total_time_in_cpl = {}
     percentual_component_exe_time = {}
     percentual_time_in_cpl = {}
-    percentual_mpi_get = {}
-    percentual_interpo = {}
     percentual_cpl_cost = {}
     sypd = {}
     chpsy = {}
 
-    out_summary = open(path_csv + "summary", "w")
+    out_summary = open(csv_path + "summary.txt", "w")
+    out_fields = open(csv_path + "oasis_fields.txt", "w")
     total_n_proc = sum(n_proc.values())
     cpl_execution_cost = cpl_execution_time / 3600 * total_n_proc
 
     for component in model_names:
-        file_out = path_csv + component
+        file_out = csv_path + component + ".txt"
 
         # Write fields used by each component
-        out_file = open(file_out, "w")
-        out_file.write("Results for " + component + ":\n\n\n")
-        out_file.write("Fields that the component uses during the coupling:\n\n")
-        field_frames[component].to_csv(out_file, float_format='%g', mode="a", index=False)
-        out_file.write("\n-------------------------\n\n")
-
-        # Write the total execution time
-        out_file.write("Total execution time: %.3g\n\n" % cpl_execution_time)
+        out_fields.write("Fields that %s uses during the coupling:\n\n" % component)
+        field_frames[component].to_csv(out_fields, float_format='%g', mode="a", index=False)
+        out_fields.write("\n--------------------------------\n\n\n")
 
         # Write the coupling time of each field
-        out_file.write("Time in interpolation or MPI per Field:\n\n")
-        final_field_results[component].to_csv(out_file, float_format='%.3f', mode='a', index=False)
-        
-        total_mpi_get[component] = final_field_results[component].MPI_get.sum()
-        percentual_mpi_get[component] = (total_mpi_get[component] / cpl_execution_time) * 100
-        mpi_get_cost[component] = (total_mpi_get[component] / 3600) * n_proc[component]
+        out_file = open(file_out, "w")
+        out_file.write("Results for " + component + ":\n\n\n")
+        out_file.write("Time in interpolation or MPI per field:\n\n")
+        final_field_results[component].to_csv(out_file, float_format='%.3f', mode='a')
 
+        total_waiting[component] = final_field_results[component].Waiting.sum()
         total_interpo[component] = final_field_results[component].Interpolation.sum()
-        percentual_interpo[component] = (total_interpo[component] / cpl_execution_time) * 100
-        interpo_cost[component] = (total_interpo[component] / 3600) * n_proc[component]
-        
-        total_mpi_put[component] = final_field_results[component].MPI_put.sum()
-        
-        total_time_in_cpl[component] = total_interpo[component] + total_mpi_put[component] + total_mpi_get[component]
-        percentual_time_in_cpl[component] = (total_time_in_cpl[component]/cpl_execution_time) * 100
-        coupling_time_cost[component] = (total_time_in_cpl[component] / 3600) * n_proc[component]
+        total_sending[component] = final_field_results[component].Sending.sum()
 
-        percentual_cpl_cost[component] = coupling_time_cost[component] / cpl_execution_cost * 100
+        total_time_in_cpl[component] = total_interpo[component] + total_sending[component] + total_waiting[component]
+        percentual_time_in_cpl[component] = (total_time_in_cpl[component] / cpl_execution_time) * 100
 
-        out_file.write("\n\u03A3,%.3g,%.3g,%.3g,%.3g" %
-                       (total_mpi_get[component], total_interpo[component], total_mpi_put[component], total_time_in_cpl[component]))
-        out_file.write("\n\n-------------------------\n\n")
+        percentual_cpl_cost[component] = (total_time_in_cpl[component] / 3600) * n_proc[
+            component] / cpl_execution_cost * 100
+
+        out_file.write("\nsum:%.3g,%.3g,%.3g,%.3g" %
+                       (total_waiting[component], total_interpo[component], total_sending[component],
+                        total_time_in_cpl[component]))
 
         component_exe_time[component] = cpl_execution_time - total_time_in_cpl[component]
-        percentual_component_exe_time[component] = (component_exe_time[component]/cpl_execution_time) * 100
+        percentual_component_exe_time[component] = (component_exe_time[component] / cpl_execution_time) * 100
+
         # Cost
         component_exe_cost[component] = (component_exe_time[component] / 3600) * n_proc[component]
         component_cost[component] = (cpl_execution_time / 3600) * n_proc[component]
 
         # Write the component dependencies
-        out_file.write("Dependencies (s):\n\n")
+        out_file.write("\n\n\nDependencies:\n\n")
         other_components = [x for x in model_names if not x in component]
         for to_component in other_components:
-            mpi_get = all_component_dependencies[component].loc[to_component, 'MPI_get']
+            waiting = all_component_dependencies[component].loc[to_component, 'Waiting']
             interpo = all_component_dependencies[component].loc[to_component, 'Interpolation']
-            mpi_put = all_component_dependencies[component].loc[to_component, "MPI_put"]
-            total_coupling_time_to_component = mpi_get + interpo + mpi_put
-            out_file.write("Component %s has an overhead of %.3f (%.2f%%) seconds due to coupling with %s\n"
+            sending = all_component_dependencies[component].loc[to_component, "Sending"]
+            total_coupling_time_to_component = waiting + interpo + sending
+            out_file.write("Component %s has an overhead of %.3f seconds \n"
+                           "(%.2f%% of the total execution time) due to coupling with %s\n\n"
                            % (component, total_coupling_time_to_component,
                               (total_coupling_time_to_component / cpl_execution_time) * 100, to_component))
             all_component_dependencies[component].loc[[to_component]].to_csv(out_file, float_format='%.3f', mode='a')
@@ -400,31 +561,23 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         # Find the coupling cost
         out_summary.write(component)
         out_summary.write("\nNumber of processes: %d" % n_proc[component])
-        out_summary.write("\nNumber of ts: %d" % number_of_ts[component])
-        out_summary.write("\nCoupled execution time: %.3f" % cpl_execution_time)
-        out_summary.write("\nComponent execution time: %.3f (%.2f%%)"
-                          % (component_exe_time[component], percentual_component_exe_time[component]))
-        out_summary.write("\nCoupling time: %.3f (%.2f%%)"
-                          % (total_time_in_cpl[component], percentual_time_in_cpl[component]))
-        out_summary.write("\nWaiting time: %.3f (%.2f%%)"
-                          % (total_mpi_get[component], percentual_mpi_get[component]))
-        out_summary.write("\nInterpolation time: %.3f (%.2f%%)"
-                          % (total_interpo[component], percentual_interpo[component]))
+        out_summary.write("\nNumber of coupling steps: %d" % number_cpl_ts[component])
+        out_summary.write("\nCoupled component execution time: %.3f" % cpl_execution_time)
         out_summary.write("\nCoupled component cost (coupled time (h) * num_proc): %.3f" % component_cost[component])
-        out_summary.write("\nComponent cost (component time (h) * num_proc): %.3f" % component_exe_cost[component])
-        out_summary.write("\nCoupling cost (coupling time (h) * num_proc): %.3f" % coupling_time_cost[component])
-        out_summary.write("\nWaiting cost (Waiting time (h) * num_proc): %.3f" % mpi_get_cost[component])
-        out_summary.write("\nInterpolation cost (Interpolation time (h) * num_proc): %.3f" % interpo_cost[component])
-        out_summary.write("\nPercentual coupling cost (component coupling cost / coupled execution cost): %.3f%%"
-                          % percentual_cpl_cost[component])
+        out_summary.write("\nComponent useful execution time: %.3f (%.2f%%)"
+                          % (component_exe_time[component], percentual_component_exe_time[component]))
+        out_summary.write("\nComponent coupling time: %.3f (%.2f%%)"
+                          % (total_time_in_cpl[component], percentual_time_in_cpl[component]))
+        out_summary.write("\nComponent waiting time: %.3f" % (total_waiting[component]))
+        out_summary.write("\nComponent interpolation time: %.3f" % (total_interpo[component]))
 
-        out_summary.write("\n\n%s SYPD: %.3f" % (component, sypd[component]))
+        out_summary.write("\n\n%s partial coupling cost: %.3f%%" % (component, percentual_cpl_cost[component]))
+        out_summary.write("\n%s SYPD: %.3f" % (component, sypd[component]))
         out_summary.write("\n%s CHPSY: %.3f" % (component, chpsy[component]))
-        out_summary.write("\n\n-------------------------\n\n")
+        out_summary.write("\n\n-----------------------------------\n\n")
 
-    cpl_cost = 1 - sum(component_exe_cost.values()) / ((cpl_execution_time / 3600) * total_n_proc)
+    cpl_cost = 1 - sum(component_exe_cost.values()) / ((cpl_execution_time / 3600) * total_n_proc_cpl_components)
     out_summary.write("\nTotal coupling cost: %.2f%%" % (cpl_cost * 100))
-    out_summary.write("\nTotal coupling execution cost (execution time (h) * num_proc): %.2f" % cpl_execution_cost)
     cpl_sypd = (simulated_time / 365) / cpl_execution_time
     out_summary.write("\nCoupled SYPD: %.2f" % cpl_sypd)
     cpl_chpsy = total_n_proc * (24 / cpl_sypd)
@@ -434,21 +587,22 @@ def write_results(model_names, field_frames, final_field_results, all_component_
     # Table of results
     l_frames = []
     for component in model_names:
-        frame = {'nproc': n_proc[component], 'number_ts': number_of_ts[component], 'exec_time': component_exe_time[component],
-                 'waiting_time': total_mpi_get[component], 'interpo_time': total_interpo[component],
+        frame = {'nproc': n_proc[component], 'number_ts': number_cpl_ts[component],
+                 'exec_time': component_exe_time[component],
+                 'waiting_time': total_waiting[component], 'interpo_time': total_interpo[component],
                  'SYPD': sypd[component], 'CHPSY': chpsy[component], 'cpl_cost': percentual_cpl_cost[component]}
         tmp_df = pd.DataFrame(frame, index=[component])
         l_frames.append(tmp_df)
 
     # Add coupled data
-    frame = {'nproc': total_n_proc, 'number_ts': max(number_of_ts.values()), 'exec_time': cpl_execution_time,
-             'waiting_time': sum(total_mpi_get.values()), 'interpo_time': sum(total_interpo.values()),
-             'SYPD': cpl_sypd, 'CHPSY': cpl_chpsy, 'cpl_cost': cpl_cost}
+    frame = {'nproc': total_n_proc, 'number_ts': max(number_cpl_ts.values()), 'exec_time': cpl_execution_time,
+             'waiting_time': sum(total_waiting.values()), 'interpo_time': sum(total_interpo.values()),
+             'SYPD': cpl_sypd, 'CHPSY': cpl_chpsy, 'cpl_cost': (cpl_cost * 100)}
 
     l_frames.append(pd.DataFrame(frame, index=["Coupled"]))
     table_df = pd.concat(l_frames, axis=0, ignore_index=False)
     table_df[['nproc', 'number_ts']] = table_df[['nproc', 'number_ts']].astype(int)
-    table_out = open(path_csv + 'table.csv', mode='w')
+    table_out = open(csv_path + 'table.csv', mode='w')
     table_df.to_csv(table_out, float_format='%.3f')
     table_out.close()
 
@@ -457,45 +611,165 @@ def write_results(model_names, field_frames, final_field_results, all_component_
     print("Coupling cost: %.3f%%" % (cpl_cost * 100))
 
     sypd["Coupled"] = cpl_sypd
-    return sypd
+    return sypd, chpsy
 
 
-def show_plots(model_names, data_fields, cpl_execution_time, total_dependencies, sypd, path_plots):
+# Attach a text label above each bar displaying its height.
+def autolabel(rects, ax):
+    for rect in rects:
+        height = int(rect.get_height())
+        ax.annotate('{}'.format(height),
+                    xy=(rect.get_x() + rect.get_width() / 2, height),
+                    xytext=(0, 3),  # 3 points vertical offset
+                    textcoords="offset points",
+                    ha='center', va='bottom')
+def autolabelf(rects, ax):
+    for rect in rects:
+        height = round(float(rect.get_height()), 2)
+        ax.annotate('{}'.format(height),
+                    xy=(rect.get_x() + rect.get_width() / 2, height),
+                    xytext=(0, 3),  # 3 points vertical offset
+                    textcoords="offset points",
+                    ha='center', va='bottom')
 
+
+
+def show_plots(model_names, final_field_results, cpl_execution_time, timesteps, num_ts_print,
+               all_component_dependencies, sypd, chpsy, plots_path):
+    calculation_time = list()
+    communication_time = list()
+    total_waiting = {}
+    total_interpo = {}
+    total_sending = {}
+    total_component_exe_time = {}
+
+    c = 0
+    fig1, ax1 = plt.subplots(1, len(model_names), figsize=(len(model_names) * 4, 3), sharey=True)
+    fig2, ax2 = plt.subplots(1, len(model_names), figsize=(len(model_names) * 2 + 1, 3), sharey=True)
     for component in model_names:
         # Total component/coupling time
-        names = ['component_exe_time', 'interp', "Oasis_put", "Oasis_get"]
-        total_component_exe_time = cpl_execution_time - data_fields[component].Total.sum()
-        total_interp = data_fields[component].Interpolation.sum()
-        total_mpi_put = data_fields[component].MPI_put.sum()
-        total_mpi_get = data_fields[component].MPI_get.sum()
-        total_values = [total_component_exe_time, total_interp, total_mpi_put, total_mpi_get]
-        fig1, ax1 = plt.subplots(figsize=(4, 3))
-        ax1.bar(names, total_values, width=0.5)
-        ax1.set_ylabel('time (s)')
-        ax1.set_title(component)
-        fig1.savefig(path_plots + component + '.png')
+        total_waiting[component] = final_field_results[component].Waiting.sum()
+        total_interpo[component] = final_field_results[component].Interpolation.sum()
+        total_sending[component] = final_field_results[component].Sending.sum()
+        total_component_exe_time[component] = cpl_execution_time - final_field_results[component].Total.sum()
+
+        # Plot time in each event per component
+        names = ['component', 'interp', "waiting", "sending"]
+        total_values = [total_component_exe_time[component], total_interpo[component], total_waiting[component],
+                        total_sending[component]]
+        ax1[c].bar(names, total_values, width=0.5, color=['C0', 'C2', 'C1', 'C8'])
+        ax1[0].set_ylabel('time (s)')
+        ax1[c].set_title(component)
 
         # Plot component dependencies
-        fig2, ax2 = plt.subplots(figsize=(4, 3))
-        component_dependencies = total_dependencies[component]
-        ax2.bar(*zip(*component_dependencies.items()), color='r')
-        ax2.set_ylabel("time (s)")
-        ax2.set_title(component + " dependencies")
-        fig2.savefig(path_plots + component + '_dependencies.png')
+        all_component_dependencies[component].plot.bar(ax=ax2[c], stacked=True, legend=False, title=component,
+                                                       color=['C8', 'C2', 'C1'])
 
-    fig3, ax3 = plt.subplots(figsize=(4, 3))
-    if "RNFMAP" in list(sypd.keys()):
-        del sypd["RNFMAP"]
-    ax3.bar(list(sypd.keys()), list(sypd.values()), width=0.5)
-    ax3.set_ylabel("SYPD")
-    ax3.set_title("SYPD per component and coupled")
-    fig3.savefig(path_plots + 'SYPD.png')
+        # Old lucia measurements
+        Cn = total_component_exe_time[component] + total_interpo[component]
+        calculation_time.append(Cn)
+        En = total_waiting[component] + total_sending[component]
+        communication_time.append(En)
 
+        # Increment subplot counter
+        c += 1
+
+    fig1.tight_layout()
+    fig1.suptitle('Time spent in each event', y=1.05)
+    fig1.savefig(plots_path + 'time_per_event.png', bbox_inches='tight')
+    h, l = ax2[-1].get_legend_handles_labels()
+    ax2[-1].legend(reversed(h), reversed(l), bbox_to_anchor=(1.02, 0.3), loc="lower left", prop={'size': 8}, borderaxespad=0)
+    ax2[0].set_ylabel("time (s)")
+    fig2.tight_layout()
+    fig2.suptitle('Dependencies between components', y=1.05)
+    fig2.savefig(plots_path + 'dependencies.png', bbox_inches='tight')
+
+    # Stacked plot of all components
+    fig3, ax3 = plt.subplots(figsize=(len(model_names) * 2, 3))
+    ax3.set_title("Time spent in each event of OASIS")
+    ax3.bar(model_names, total_component_exe_time.values(), width=0.7, color='C0')
+    offset = list(total_component_exe_time.values())
+    ax3.bar(model_names, total_waiting.values(), width=0.7, bottom=offset, color='C1')
+    offset = [x + y for x, y in zip(offset, list(total_waiting.values()))]
+    ax3.bar(model_names, total_interpo.values(), width=0.7, bottom=offset, color='C2')
+    offset = [x + y for x, y in zip(offset, list(total_interpo.values()))]
+    ax3.bar(model_names, total_sending.values(), width=0.7, bottom=offset, color='C8')
+    ax3.legend(labels=['Component', 'Waiting', 'Interpolation', 'Sending'], bbox_to_anchor=(1.05, 1),
+               loc="upper left", borderaxespad=0, prop={'size': 8})
+    ax3.set_ylabel("Elapsed time (s)")
+    fig3.tight_layout()
+    fig3.savefig(plots_path + 'stackedevents.png', bbox_inches='tight')
+
+    # Plot SYPD
+    colors = ['c'] * len(model_names) + ['b']
+    fig4, ax4 = plt.subplots(figsize=(len(model_names)*2, 3))
+    rects1 = ax4.bar(list(sypd.keys()), list(sypd.values()), width=0.5, color=colors)
+    ax4.set_ylabel("SYPD")
+    ax4.set_title("SYPD per component and coupled")
+    autolabelf(rects1, ax4)
+    fig4.savefig(plots_path + 'SYPD.png', bbox_inches='tight')
+
+
+    # Plot CHPSY. Coupled deleted since its not a fair comparison
+    fig5, ax5 = plt.subplots(figsize=(len(model_names)*1.5, 3))
+    ax5.bar(list(chpsy.keys()), list(chpsy.values()), width=0.5, color='g')
+    ax5.set_ylabel("CHPSY")
+    ax5.set_title("CHPSY per component")
+    fig5.savefig(plots_path + 'CHPSY.png', bbox_inches='tight')
+
+    # Old lucia plot
+    x = np.arange(len(model_names))
+    width = 0.35
+    fig6, ax6 = plt.subplots(figsize=(len(model_names) * 2, 5))
+    rects1 = ax6.bar(x - width / 2, calculation_time, width, label="Calculation time (Cn)", color='g')
+    rects2 = ax6.bar(x + width / 2, communication_time, width, label="Communication time (En)", color='r')
+    ax6.set_ylabel("Elapsed time (s)")
+    ax6.set_title("OASIS coupled model components\n"
+                  "Calculation time (green) vs coupling exchange duration\n"
+                  "including the time spent waiting slower models (red)")
+    ax6.set_xticks(x)
+    ax6.set_xticklabels(model_names)
+    ax6.legend(bbox_to_anchor=(0, -0.2), loc="center left", borderaxespad=0)
+
+    autolabel(rects1, ax6)
+    autolabel(rects2, ax6)  
+    fig6.tight_layout()
+    fig6.savefig(plots_path + 'oasis.png', bbox_inches='tight')
+
+    if num_ts_print > 0:
+        # Plot pattern
+        plot_width = math.ceil(num_ts_print / 3)
+        fig7, ax7 = plt.subplots(len(model_names), 1, figsize=(plot_width, len(model_names)*6), sharey=True)
+        fig8, ax8 = plt.subplots(len(model_names), 1, figsize=(plot_width, len(model_names)*6), sharey=False)
+
+        c = 0
+        for component in model_names:
+            data_to_print = timesteps[component]
+            data_to_print.Timestep = pd.to_timedelta(data_to_print.Timestep, unit='s')
+            # Plot component timesteps
+            data_to_print.plot(ax=ax7[c], kind='bar', x='Timestep', y='Component', legend=False, color=["C0"], title=component)
+            ax7[c].set_ylabel("time (s)")
+            ax7[c].set_xlabel("cpl step")
+
+            # Plot coupling timesteps
+            data_to_print.plot.bar(ax=ax8[c], x='Timestep', stacked=True, legend=False, color=['C0', 'C1', 'C2', 'C8'], title=component)
+            ax8[c].set_ylabel("time (s)")
+            ax8[c].set_xlabel("timestep")
+            c += 1
+
+        fig7.tight_layout()
+        fig7.suptitle('Component time per coupling step', y=1)
+        fig7.savefig(plots_path + 'timesteps.png')
+        h, l = ax8[0].get_legend_handles_labels()
+        ax8[0].legend(reversed(h), reversed(l), bbox_to_anchor=(0, 1.02), loc="lower left", borderaxespad=0)
+        fig8.tight_layout()
+        fig8.suptitle('Waiting (MPI_get), component (component_ts) and \ninterpolation + send (interpo) time '
+                      'per coupling step', y=1)
+        fig8.savefig(plots_path + 'coupling_steps.png')
 
 
 # Run
 start = time.time()
 main()
 end = time.time()
-print("Total time spent (s) : ", end - start)
+print("Total time spent in LUCIA (s) : ", end - start)
