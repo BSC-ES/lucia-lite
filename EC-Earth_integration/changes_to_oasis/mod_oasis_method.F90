@@ -451,13 +451,9 @@ CONTAINS
 
    ! If load balance analysis, new log files opened (lucia.*)
    IF ( LUCIA_debug > 0 ) THEN
-      IF (mpi_size_local > 0 ) THEN !(mpi_size_local < 20 )
-         nullucia=iu
       ! Open LUCIA log file on a subset of process only
-      !ELSE IF (mpi_size_local < 100 .AND. MOD(mpi_rank_local,mpi_size_local/5) == 0 ) THEN
-      !   nullucia=iu
-      !ELSE IF (mpi_size_local >= 100 .AND. MOD(mpi_rank_local,mpi_size_local/20) == 0 ) THEN
-      !   nullucia=iu
+      IF (MOD(mpi_rank_local, 12) == 0 ) THEN
+         nullucia=iu
       ELSE
          nullucia = 0
       ENDIF
@@ -539,6 +535,7 @@ CONTAINS
       IF ( nullucia /= 0 ) THEN
          WRITE(nullucia, FMT='(A,F16.5)') 'Balance: IT                  ', MPI_Wtime()
          WRITE(nullucia, FMT='(A12,A)'  ) 'Balance: MD ', trim(compnm)
+         WRITE(nullucia, FMT='(A12,I6)' ) 'Balance: NP ', mpi_size_local
          call oasis_flush(nullucia)
       ELSE
          ! Since now, non printing process do not participate to load balance analysis

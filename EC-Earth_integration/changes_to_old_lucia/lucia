@@ -141,6 +141,7 @@ done
 #  GOOOOOOOOOOOOOOOOOOOOO !
 #
 echo $arg_line
+
 ${lucia_PATH}/lucia.exe $arg_line
 #
 # gnuplot if possible

@@ -258,12 +258,13 @@ end type FIELD_SEQUENCE
              ! Skip if initial synchro
              IF ( c_field_code(1:3) == "IT " ) cycle
 
-
              ! Read model names
              IF ( c_field_code(1:3) == "MD " ) THEN
                 IF ( TRIM(model_name(i)) == "none" ) model_name(i) = TRIM(c_dummy)
                 cycle
              ENDIF
+
+             IF ( c_field_code(1:3) == "NP " ) cycle
                    
              ! Read field names as declared in namcouple
              IF ( c_field_code(1:3) == "SN " .or. c_field_code(1:3) == "RC " ) THEN
@@ -565,6 +566,8 @@ end type FIELD_SEQUENCE
 
              ! Skip model names
              IF ( c_verif(10:12) == "MD " ) cycle
+
+             IF ( c_verif(10:12) == "NP " ) cycle
                    
              ! Skip field names
              IF ( c_verif(10:12) == "SN " .or. c_verif(10:12) == "RC " ) cycle
