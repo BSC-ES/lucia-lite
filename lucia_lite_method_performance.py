@@ -13,7 +13,7 @@ mpl.use('Agg')
 def main():
 
     # Paths to get the data (lucia.??.?????? files) and to store the results (csv and plots)
-    exp_cfg = "48IFS_48NEMO_no-output_t1"
+    exp_cfg = "336IFS_144NEMO_no-output_t1"
     # Optional passing cfg as argument to the script
     if len(sys.argv) == 2:
         exp_cfg = sys.argv[1]
@@ -48,12 +48,12 @@ def main():
 
     # Number of coupling steps to print for NEMO and IFS (hint: use between 32 and 128)
     # Natural number
-    num_ts_print = 50
+    num_ts_print = 0
     print("%d timesteps will be analysed" % num_ts_print)
 
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
     # "AMIPFORC", "RNFMAP", "lpjg"
-    components_to_ignore = ["AMIPFORC", "xios.x"]
+    components_to_ignore = ["AMIPFORC"]
     print("Ignoring components: ", components_to_ignore)
 
     # Create directories where outputs will be stored. Skip if already exist.
@@ -68,7 +68,8 @@ def main():
     field_frames = {}
     n_proc = {}
     n_files_read_cpl = {}
-    final_field_results = {}
+    final_field_results_means = {}
+    final_field_results_minmax = {}
     all_component_dependencies = {}
     total_dependencies = {}
     number_cpl_ts = {}
@@ -172,14 +173,12 @@ def main():
 
     # Find the field interchanges between components. Stored in field_frames
     get_coupling_interchanges(field_frames, model_names)
+    old_final_field_results = {}
+    old_main_average_computation(model_names, data, n_files_read_cpl, old_final_field_results)
+    main_average_computation(model_names, data, final_field_results_means, final_field_results_minmax)
 
-    if not True:  # method == "minmax":
-        main_minmax_computation(model_names, data, n_files_read_cpl, final_field_results)
-    # Get MPI_get, Interpo and MPI_put average time during the run per Field
-    if method == "average":
-        main_average_computation(model_names, data, n_files_read_cpl, final_field_results)
     # Find dependencies between components
-    get_component_dependencies(model_names, field_frames, final_field_results,
+    get_component_dependencies(model_names, field_frames, final_field_results_means,
                                all_component_dependencies, total_dependencies)
 
     # Measure the time spent in each coupling step
@@ -198,11 +197,11 @@ def main():
 
         # Write to CSV
 
-    sypd, chpsy = write_results(model_names, field_frames, final_field_results, all_component_dependencies,
+    sypd, chpsy = write_results(model_names, field_frames, final_field_results_means, all_component_dependencies,
                                 cpl_execution_time, n_proc, total_n_proc_cpl_components, simulated_time, number_cpl_ts, csv_path)
 
     # Create plots
-    show_plots(model_names, final_field_results, cpl_execution_time, timesteps, num_ts_print,
+    show_plots(model_names, final_field_results_means, cpl_execution_time, timesteps, num_ts_print,
                all_component_dependencies, sypd, chpsy, plots_path)
 
     print("\nLUCIA results in %s and %s directories" % (plots_path, csv_path))
@@ -384,84 +383,76 @@ def get_coupling_interchanges(field_frames, model_names):
 
 
 # Find the time spent in the coupling per field
-def main_average_computation(model_names, data, n_files_read_cpl, final_field_results):
+def main_average_computation(model_names, data, final_field_results_means, final_field_results_minmax):
     for component in model_names:
         data_c = data[component].reset_index(drop=True)
-        field_data = []
-
+        field_data_means = field_data_minmax = []
         # Iterate for every field_id
         for field in data_c.Field_id.unique():
             # Get data from a single field and store it on data_field.
             data_field = data_c[data_c.Field_id == field]
 
             # Masks to filter MPI, interpolation, before and after operations
-            is_interp = data_field.Action == 'interpo'
+            is_interpo = data_field.Action == 'interpo'
             is_sending = data_field.Action == 'MPI_put'
             is_waiting = data_field.Action == 'MPI_get'
+            is_before = data_field.Order == 'Before'
+            is_after = data_field.Order == 'After'
+
+            # Compute time spent, update totals and save to list field_data
+            # MEAN
+            avg_time_interpo = data_field[is_interpo & is_after].groupby(["Timestep"])["Time"].mean() - \
+                               data_field[is_interpo & is_before].groupby(["Timestep"])["Time"].mean()
+            avg_time_sending = data_field[is_sending & is_after].groupby(["Timestep"])["Time"].mean() - \
+                               data_field[is_sending & is_before].groupby(["Timestep"])["Time"].mean()
+            avg_time_waiting = data_field[is_waiting & is_after].groupby(["Timestep"])["Time"].mean() - \
+                               data_field[is_waiting & is_before].groupby(["Timestep"])["Time"].mean()
+            # Save results on field_data
+            field_total_cpl_time = (avg_time_interpo.sum() + avg_time_waiting.sum() + avg_time_sending.sum())
+            field_data_means.append(
+                (field, avg_time_waiting.sum(), avg_time_interpo.sum(), avg_time_sending.sum(), field_total_cpl_time))
+
+        # Save results to a DataFrame
+        final_field_results_means[component] = pd.DataFrame(field_data_means, columns=["Field_id", "Waiting", "Interpolation",
+                                                                           "Sending", "Total"])
+
+
+# Find the time spent in the coupling per field
+def old_main_average_computation(model_names, data, n_files_read_cpl, final_field_results):
+    for component in model_names:
+        data_c = data[component].reset_index(drop=True)
+        field_data = []
+        # iterate for every field
+        for field in data_c.Field_id.unique():
+            # Get data from a single field and store it on data_field.
+            data_field = data_c[data_c.Field_id == field]
+
+            # Masks to filter MPI, interpolation, before and after operations
+            is_interp = data_field.Action == 'interpo'
+            is_mpi_put = data_field.Action == 'MPI_put'
+            is_mpi_get = data_field.Action == 'MPI_get'
             is_before = data_field.Order == 'Before'
             is_after = data_field.Order == 'After'
 
             # Compute time spent, update totals and save to list field_data
             time_interp = data_field[is_interp & is_after].Time.values - \
                           data_field[is_interp & is_before].Time
-            time_sending = data_field[is_sending & is_after].Time.values - \
-                           data_field[is_sending & is_before].Time
-            time_waiting = data_field[is_waiting & is_after].Time.values - \
-                           data_field[is_waiting & is_before].Time
+            time_mpi_put = data_field[is_mpi_put & is_after].Time.values - \
+                           data_field[is_mpi_put & is_before].Time
+            time_mpi_get = data_field[is_mpi_get & is_after].Time.values - \
+                           data_field[is_mpi_get & is_before].Time
 
             # Save results on field_data
-            field_time = (time_interp.sum() + time_waiting.sum() + time_sending.sum()) / n_files_read_cpl[component]
-            field_data.append(
-                (field, time_waiting.sum() / n_files_read_cpl[component], time_interp.sum() / n_files_read_cpl[component],
-                 time_sending.sum() / n_files_read_cpl[component], field_time))
+            field_time = (time_interp.sum() + time_mpi_get.sum() + time_mpi_put.sum()) / n_files_read_cpl[component]
+            field_data.append((field, time_mpi_get.sum()/n_files_read_cpl[component], time_interp.sum()/n_files_read_cpl[component],
+                               time_mpi_put.sum()/n_files_read_cpl[component], field_time))
 
         # Save results to a DataFrame
-        final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "Waiting", "Interpolation",
-                                                                           "Sending", "Total"])
+        final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "MPI_get", "Interpolation",
+                                                                           "MPI_put", "Total"])
 
 
-def main_minmax_computation(model_names, data, n_files_read_cpl, final_field_results):
-    for component in model_names:
-        data_c = data[component].reset_index(drop=True)
-        acc_En = acc_Jitter = 0
-        field_data = []
-        field_total_time = field_waiting_time = field_interpo_time = field_send_time = 0
-        # Iterate for every field_id
-        for field in data_c.Field_id.unique():
-            # Get data from a single field and store it on data_field.
-            data_field = data_c[data_c.Field_id == field]
-
-            # Masks to filter MPI, interpolation, before and after operations
-            is_interp = data_field.Action == 'interpo'
-            is_sending = data_field.Action == 'MPI_put'
-            is_waiting = data_field.Action == 'MPI_get'
-            is_before = data_field.Order == 'Before'
-            is_after = data_field.Order == 'After'
-
-            # Compute time spent, update totals and save to list field_data
-
-            first_entering_cpl = data_field[is_waiting & is_before].groupby(["Timestep"])["Time"].min()
-            last_entering_cpl = data_field[is_waiting & is_before].groupby(["Timestep"])["Time"].max()
-            last_leaving_cpl = data_field[is_waiting & is_after].groupby(["Timestep"])["Time"].max()
-            Jitter = sum(last_entering_cpl - first_entering_cpl)
-            En = sum(last_leaving_cpl - last_entering_cpl)
-
-            first_entering_cpl = data_field[is_sending & is_before].groupby(["Timestep"])["Time"].min()
-            last_entering_cpl = data_field[is_sending & is_before].groupby(["Timestep"])["Time"].max()
-            last_leaving_cpl = data_field[is_sending & is_after].groupby(["Timestep"])["Time"].max()
-            Jitter += sum(last_entering_cpl - first_entering_cpl)
-            En += sum(last_leaving_cpl - last_entering_cpl)
-
-            field_data.append((field, En, Jitter))
-            acc_En += En
-            acc_Jitter += Jitter
-
-        # Save results to a DataFrame
-        field_data.append(("Total", acc_En, acc_Jitter))
-        final_field_results[component] = pd.DataFrame(field_data, columns=["Field_id", "En", "Jitter"])
-
-
-def get_component_dependencies(model_names, field_frames, final_field_results, all_component_dependencies,
+def get_component_dependencies(model_names, field_frames, final_field_results_means, all_component_dependencies,
                                total_dependencies):
     for component in model_names:
         other_components = [x for x in model_names if x not in component]
@@ -470,7 +461,7 @@ def get_component_dependencies(model_names, field_frames, final_field_results, a
         for to_component in other_components:
             fields = field_frames[component][field_frames[component].Destination == to_component]
             fields_id = fields.Field_id
-            df = final_field_results[component][final_field_results[component].Field_id.isin(fields_id)]
+            df = final_field_results_means[component][final_field_results_means[component].Field_id.isin(fields_id)]
             waiting_time = df.Waiting.sum()
             interp_time = df.Interpolation.sum()
             sending_time = df.Sending.sum()
@@ -483,7 +474,7 @@ def get_component_dependencies(model_names, field_frames, final_field_results, a
         total_dependencies[component] = total_value
 
 
-def write_results(model_names, field_frames, final_field_results, all_component_dependencies, cpl_execution_time,
+def write_results(model_names, field_frames, final_field_results_means, all_component_dependencies, cpl_execution_time,
                   n_proc, total_n_proc_cpl_components, simulated_time, number_cpl_ts, csv_path):
     total_waiting = {}
     total_interpo = {}
@@ -515,11 +506,11 @@ def write_results(model_names, field_frames, final_field_results, all_component_
         out_file = open(file_out, "w")
         out_file.write("Results for " + component + ":\n\n\n")
         out_file.write("Time in interpolation or MPI per field:\n\n")
-        final_field_results[component].to_csv(out_file, float_format='%.3f', mode='a')
+        final_field_results_means[component].to_csv(out_file, float_format='%.3f', mode='a')
 
-        total_waiting[component] = final_field_results[component].Waiting.sum()
-        total_interpo[component] = final_field_results[component].Interpolation.sum()
-        total_sending[component] = final_field_results[component].Sending.sum()
+        total_waiting[component] = final_field_results_means[component].Waiting.sum()
+        total_interpo[component] = final_field_results_means[component].Interpolation.sum()
+        total_sending[component] = final_field_results_means[component].Sending.sum()
 
         total_time_in_cpl[component] = total_interpo[component] + total_sending[component] + total_waiting[component]
         percentual_time_in_cpl[component] = (total_time_in_cpl[component] / cpl_execution_time) * 100
@@ -634,7 +625,7 @@ def autolabelf(rects, ax):
 
 
 
-def show_plots(model_names, final_field_results, cpl_execution_time, timesteps, num_ts_print,
+def show_plots(model_names, final_field_results_means, cpl_execution_time, timesteps, num_ts_print,
                all_component_dependencies, sypd, chpsy, plots_path):
     calculation_time = list()
     communication_time = list()
@@ -648,10 +639,10 @@ def show_plots(model_names, final_field_results, cpl_execution_time, timesteps, 
     fig2, ax2 = plt.subplots(1, len(model_names), figsize=(len(model_names) * 2 + 1, 3), sharey=True)
     for component in model_names:
         # Total component/coupling time
-        total_waiting[component] = final_field_results[component].Waiting.sum()
-        total_interpo[component] = final_field_results[component].Interpolation.sum()
-        total_sending[component] = final_field_results[component].Sending.sum()
-        total_component_exe_time[component] = cpl_execution_time - final_field_results[component].Total.sum()
+        total_waiting[component] = final_field_results_means[component].Waiting.sum()
+        total_interpo[component] = final_field_results_means[component].Interpolation.sum()
+        total_sending[component] = final_field_results_means[component].Sending.sum()
+        total_component_exe_time[component] = cpl_execution_time - final_field_results_means[component].Total.sum()
 
         # Plot time in each event per component
         names = ['component', 'interp', "waiting", "sending"]
