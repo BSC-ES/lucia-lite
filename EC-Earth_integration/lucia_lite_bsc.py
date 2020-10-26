@@ -766,7 +766,6 @@ def show_plots(cpl_model_names, final_field_results, cpl_execution_time, timeste
     cout = cm(np.arange(len(cpl_model_names)) * 4)
     pie, _ = ax9.pie(list(total_cpl_cost.values()), radius=1, colors=cout, labels=list(total_cpl_cost.keys()))
     plt.setp(pie, width=width, edgecolor='white')
-    labels = ["waiting", "interpo", "send"] * len(cpl_model_names)
     values = list()
     labels = []
     for component in cpl_model_names:
