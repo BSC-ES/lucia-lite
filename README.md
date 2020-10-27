@@ -1,29 +1,35 @@
 # LUCIA alternative
 
-- lucia_lite.py: script to get performance metrics from coupled experiments
+- EC-Earth_integration: Mandatory changes to OASIS src code. Changes to the old
+  Lucia tool (CERFACS) so that it is compatible with the modifications done to 
+  OASIS. lucia_lite_bsc.py is the script that runs the analysis in the POST job.
 - Final_lucia_lite_documentation.pdf: Report with detailed information on how to 
   use the tool and interpret the results
-- Changes_to_oasis: Files with the changes that must be done in OASIS code 
-  before using the script
-- Changes_to_old_lucia: Files changes to improve and adapt the old Lucia to the 
-  new OASIS files
+- lucia_lite_portable.py: Script that can run without the autousubmit 
+  environment. It only needs the Oasis log files and setting the parameters 
+  manually.
 
 
 Tool to get performance metrics from coupled experiments using OASIS
 
 Requeriments:
-- Tested with Python 3.6 - 3.8, Pandas 1.0.3 and Matplotlib 3.1.3 packages.
-- Modify the specific OASIS files before running the experiment
-- Have a look into the documentation :)
+- Tested with Python 3.6 - 3.8, Pandas 1.0.3 and Matplotlib 3.1.3 packages 
+  (module load gcc/5.4.0 python/3.7.4 is enough in MN4)
 
 
-Manual:
 
-On runtime/log/001 you will find all the output produced by LUCIA (lucia.Componenet_number.MPI_process)
-Load python module. module add python
-Execute the script:
-> python lucia_lite.py
+**If running without autosubmit:**
+
+Overwrite the Oasis src files (oasis3-mct/lib/psmile/src/) with the files found 
+[here](EC-Earth_integration/changes_to_oasis)
+
+
+**If using autosubmit:**
+Set the LUCIA variable to -3 in proj.conf. The tool will be executed in the POST
+job. You can find the results in the runtime/log/${leg} directory. Note that 
+CLEAN job will compress the results into a tgz file and move it out of the
+runtime folder.
 
 Results will be stored in lucia_lite_results and lucia_lite_plots subdirectories.
 
-FInd some output examples on this git ([example_plots](https://earth.bsc.es/gitlab/es/lucia-alternative/tree/master/example_plots) and [example_results](https://earth.bsc.es/gitlab/es/lucia-alternative/tree/master/example_csv_results) directories)
+Find some output examples in the [Final_lucia_lite_documentation.pdf](documentation)
