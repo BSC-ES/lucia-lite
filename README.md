@@ -49,5 +49,4 @@ files. Default ones will be used otherwise.
 
 Results will be stored in lucia_lite_results and lucia_lite_plots subdirectories.
 
-Find some output examples in the [documentation]
-(https://earth.bsc.es/gitlab/es/lucia-alternative/-/blob/master/Final_lucia_lite_documentation.pdf).
+Find some output examples in the [documentation](https://earth.bsc.es/gitlab/es/lucia-alternative/-/blob/master/Final_lucia_lite_documentation.pdf).
