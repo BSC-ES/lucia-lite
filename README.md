@@ -19,6 +19,13 @@ Requeriments:
   (module load gcc/5.4.0 python/3.7.4 is enough in MN4)
 
 
+**If using autosubmit:**
+1. Set the LUCIA variable to -3 in proj.conf. 
+2. The tool will be executed in the POST
+job. 
+3. You can find the results in the runtime/log/${leg} directory. Note that 
+CLEAN job will compress the results into a tgz file and move it out of the
+runtime folder.
 
 **If running without autosubmit:**
 
@@ -36,13 +43,6 @@ Requeriments:
      analysis (IO servers, sequential components...)
    
 
-**If using autosubmit:**
-1. Set the LUCIA variable to -3 in proj.conf. 
-2. The tool will be executed in the POST
-job. 
-3. You can find the results in the runtime/log/${leg} directory. Note that 
-CLEAN job will compress the results into a tgz file and move it out of the
-runtime folder.
 
 It is possible to modify the parameters inside the POST.cmd / lucia_lite_bsc.py
 files. Default ones will be used otherwise.
