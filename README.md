@@ -2,12 +2,12 @@
 
 Gitlab project: https://earth.bsc.es/gitlab/es/lucia-alternative
 
-- EC-Earth_integration: Mandatory changes to OASIS src code. Changes to the old
+- **EC-Earth_integration**: Mandatory changes to OASIS src code. Changes to the old
   Lucia tool (CERFACS) so that it is compatible with the modifications done to 
   OASIS. lucia_lite_bsc.py is the script that runs the analysis in the POST job.
-- Final_lucia_lite_documentation.pdf: Report with detailed information on how to 
+- **Final_lucia_lite_documentation.pdf**: Report with detailed information on how to 
   use the tool and interpret the results
-- lucia_lite_portable.py: Script that can run without the autousubmit 
+- **lucia_lite_portable.py**: Script that can run without the autousubmit 
   environment. It only needs the Oasis log files and setting the parameters 
   manually.
 
