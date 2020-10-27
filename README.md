@@ -27,6 +27,9 @@ job.
 CLEAN job will compress the results into a tgz file and move it out of the
 runtime folder.
 
+It is possible to modify the parameters inside the POST.cmd / lucia_lite_bsc.py
+files. Default ones will be used otherwise.
+
 **If running without autosubmit:**
 
 1. Overwrite the Oasis src files (oasis3-mct/lib/psmile/src) with the files 
@@ -43,9 +46,6 @@ runtime folder.
      analysis (IO servers, sequential components...)
    
 
-
-It is possible to modify the parameters inside the POST.cmd / lucia_lite_bsc.py
-files. Default ones will be used otherwise.
 
 Results will be stored in lucia_lite_results and lucia_lite_plots subdirectories.
 
