@@ -51,6 +51,8 @@ def main():
     print("%d timesteps will be analysed" % args.num_ts_print)
 
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
+    # Maping of the binary names in EC-Earth (runoffi mapper -> RNFMAP, AMIP forcing -> AMIPFORC,
+    # XIOS -> xios.x, NEMO -> oceanx, IFS -> ATMIFS, LPJG -> lpjg, TM5 -> ctm5mp)
     components_to_ignore = ["RNFMAP", "AMIPFORC, xios.x"]
     print("Ignoring components: ", components_to_ignore)
 
@@ -90,7 +92,7 @@ def main():
             continue
         if number_ts == 0:
             print("Component %s does not communicate with OASIS but it is taken into account for the CHPSY. "
-                  "Use components_to_ignore parameter if you want it otherwise." % component_name)
+                  "If added to components_to_ignore parameter, it wont be used." % component_name)
             continue
         # Store the number of coupling steps, model name, component_id and coupling steps ids only if the component
         # communicates with OASIS
@@ -134,7 +136,7 @@ def main():
                                                       last_ts_id, data_path)
         print("%s has executed %d coupling steps. Only %d are taken into account for the study"
               % (component, number_ts_executed[component], number_cpl_ts[component]))
-        print("%s has used %d MPI processes. Only %d are used for the study (1 every 12 consecutive MPI processes)"
+        print("%s has used %d MPI processes. Only %d are used for the study"
               % (component, n_proc[component], num_files_cpl))
 
         # Store data read from files. Calculated the number of files read and the number of files that actually
