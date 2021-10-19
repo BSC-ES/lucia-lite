@@ -1,0 +1,165 @@
+  
+  ------------------------------
+  
+  Coupled model simulation time (s):  196.912
+     (coupled components only)  
+  
+  ------------------------------
+  
+ Speed (SYPD) : **********
+ Cost (CHPSY) :    0.012
+  
+ Model     xios.x simulation time :  196.910
+                  cost (CHPSY):    0.001
+ Model     oceanx simulation time :  196.911
+                  cost (CHPSY):    0.002
+ Model     RNFMAP simulation time :  196.910
+                  cost (CHPSY):    0.000
+ Model    OpenIFS simulation time :  196.912
+                  cost (CHPSY):    0.009
+  ------------------------------
+  
+      Load balance analysis 
+  
+  ------------------------------
+  
+  Model    /   Computing time  /  Waiting time  
+  
+    xios.x /    0.000 /    0.000
+    oceanx /   -2.633 /  111.608
+    RNFMAP /  -70.296 /  178.978
+   OpenIFS /  101.012 /    4.863
+  
+  ------------------------------
+  
+      Additional information 
+  
+  ------------------------------
+  
+  ------------------------------
+        xios.x
+  ------------------------------
+  
+  Specific oasis_get time 
+  (n/a if no oasis_get) 
+  
+  -------------------
+  
+ Total jitter :    0.000
+  
+ Partial coupling cost (%) :   0.00
+ Partial coupling cost including OASIS operations (%) :   0.00
+  
+  
+  OASIS Operations : 
+  -------------------
+ Total mapping/interpolation :    0.000
+     with spread :    0.000
+  
+ Total Netcdf output (OUTPUT+EXPOUT+restart):    0.000
+     with spread :    0.000
+  
+ including restart :    0.000
+     with spread :    0.000
+  
+  
+  ------------------------------
+        oceanx
+  ------------------------------
+  
+  Specific oasis_get time 
+  (n/a if no oasis_get) 
+         from model     RNFMAP
+         :    5.673
+         from model    OpenIFS
+         :  105.905
+  
+  -------------------
+  
+ Total jitter :   28.181
+  
+ Partial coupling cost (%) : 102.42
+ Partial coupling cost including OASIS operations (%) : 103.33
+  
+  
+  OASIS Operations : 
+  -------------------
+ Total mapping/interpolation :    0.956
+     with spread :    5.786
+  
+ Total Netcdf output (OUTPUT+EXPOUT+restart):    0.039
+     with spread :    0.040
+  
+ including restart :    0.039
+     with spread :    0.040
+  
+  
+  ------------------------------
+        RNFMAP
+  ------------------------------
+  
+  Specific oasis_get time 
+  (n/a if no oasis_get) 
+         from model    OpenIFS
+         :  178.425
+  
+  -------------------
+  
+ Total jitter :    0.000
+  
+ Partial coupling cost (%) : 164.68
+ Partial coupling cost including OASIS operations (%) : 170.57
+  
+  
+  OASIS Operations : 
+  -------------------
+ Total mapping/interpolation :    6.407
+     with spread :    0.000
+  
+ Total Netcdf output (OUTPUT+EXPOUT+restart):    0.000
+     with spread :    0.000
+  
+ including restart :    0.000
+     with spread :    0.000
+  
+  
+  ------------------------------
+       OpenIFS
+  ------------------------------
+  
+  Specific oasis_get time 
+  (n/a if no oasis_get) 
+         from model     oceanx
+         :    4.830
+  
+  -------------------
+  
+ Total jitter :    7.009
+  
+ Partial coupling cost (%) :   4.59
+ Partial coupling cost including OASIS operations (%) :  11.95
+  
+  
+  OASIS Operations : 
+  -------------------
+ Total mapping/interpolation :    7.414
+     with spread :   21.461
+  
+ Total Netcdf output (OUTPUT+EXPOUT+restart):    0.372
+     with spread :    0.277
+  
+ including restart :    0.372
+     with spread :    0.277
+  
+  ------------------------------
+  
+  Total time of this load balancing analysis: 
+       :    0.060
+  
+  ------------------------------
+  
+  Clock spread after synchronise 
+  .i.e. node clocks synchronisation (s) : 
+       :   0.00159597
+  
+  ------------------------------
