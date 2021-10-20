@@ -15,7 +15,7 @@ def main():
 
     # Set path to data and folders to save the results of Lucia
     print(os.getcwd())
-    data_path = './'
+    data_path = '/home/sergi/PycharmProjects/lucia-alternative/data_new_lucia_lite'
     csv_path = './lucia_lite_results/'
     plots_path = './lucia_lite_plots/'
 
@@ -53,7 +53,7 @@ def main():
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
     # Maping of the binary names in EC-Earth (runoffi mapper -> RNFMAP, AMIP forcing -> AMIPFORC,
     # XIOS -> xios.x, NEMO -> oceanx, IFS -> ATMIFS, LPJG -> lpjg, TM5 -> ctm5mp)
-    components_to_ignore = ["RNFMAP", "AMIPFORC, xios.x"]
+    components_to_ignore = []
     print("Ignoring components: ", components_to_ignore)
 
     # Create directories where outputs will be stored. Skip if already exist.
@@ -157,15 +157,20 @@ def main():
         # Store the component data to main structures
         field_frames[component] = df
 
-    # Since all components are running in parallel, the most periodic coupled component is used to get the
-    # coupled execution time.
+    # Get the coupled execution time (total execution time) and the simulated time (time simulated by the experiment)
     # Care! This is after delete_init_end_ts and may not correspond to the total execution time of the experiment if
     # ignore_init_ts and/or ignore_end_ts are != 0
-    cpl_execution_time = data[most_frequent_coupled_component].iloc[-1].Time - \
-                         data[most_frequent_coupled_component].iloc[0].Time
-    ts = data[most_frequent_coupled_component].Timestep.unique()
-    simulated_time = ts[-1] - ts[0]
-    last_coupling_step_to_analyse = ts[args.num_ts_print]
+    min_time = data[cpl_model_names[0]].Time.min()
+    max_time = data[cpl_model_names[0]].Time.max()
+    min_ts = data[cpl_model_names[0]].Timestep.min()
+    max_ts = data[cpl_model_names[0]].Timestep.max()
+    for component in cpl_model_names:
+        min_time = min(min_time, data[component].Time.min())
+        max_time = max(max_time, data[component].Time.max())
+        min_ts = min(min_ts, data[component].Timestep.min())
+        max_ts = max(max_ts, data[component].Timestep.max())
+    cpl_execution_time = max_time - min_time
+    simulated_time = max_ts - min_ts
 
     # Find the field interchanges between components. Stored in field_frames
     get_coupling_interchanges(field_frames,cpl_model_names)
