@@ -2,7 +2,7 @@ import xarray as xr
 import pandas as pd
 import numpy as np
 
-path_to_data = 'data_new_lucia_lite/'
+path_to_data = 'data_spoc_example/'
 d_ocean = xr.open_dataset(path_to_data + 'timeline_ocean_component.nc', decode_times=False)
 d_atmos = xr.open_dataset(path_to_data + 'timeline_atmos_component.nc', decode_times=False)
 
@@ -72,4 +72,6 @@ for component in cpl_model_names:
     final_field_results[component] = pd.DataFrame(field_data_means,
                                                   columns=["Field_id", "Waiting", "Interpolation",
                                                            "Sending", "Total"])
+final_field_results['ocean'].to_csv('ocean.out', index=False)
+final_field_results['atmos'].to_csv('atmos.out', index=False)
 kind_id_mapping = 'undefined send receive map file_output file_input restart_writing partial_restart_writing partition_def end_def terminate'
