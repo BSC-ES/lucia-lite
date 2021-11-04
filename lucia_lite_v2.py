@@ -1,6 +1,8 @@
 import xarray as xr
 import pandas as pd
 import numpy as np
+import matplotlib as mpl
+import matplotlib.pyplot as plt
 import glob
 import os
 import time
@@ -31,8 +33,9 @@ def main():
         data_path += '/'
 
     # Check data_path is correct
-    lucia_logs = data_path + 'timeline_*.nc'
-    if len(lucia_logs) < 2:
+    # Get the number of components used
+    number_of_components = len(glob.glob(data_path + "timeline_*.nc"))
+    if number_of_components < 2:
         print("No input data provided. Current data_path: " + data_path)
         return 0
 
@@ -56,9 +59,6 @@ def main():
     # Create directories where outputs will be stored. Skip if already exist.
     os.makedirs(csv_path, exist_ok=True)
     os.makedirs(plots_path, exist_ok=True)
-
-    # Get the number of components used
-    number_of_components = len(lucia_logs)
 
     # Variables declaration
     cpl_model_names = []
@@ -184,6 +184,10 @@ def main():
                                 all_component_dependencies, cpl_execution_time, n_proc, total_n_proc_cpl_components,
                                 simulated_time, number_cpl_ts, csv_path)
 
+    # Create plots
+    show_plots(cpl_model_names, final_field_results, cpl_execution_time, timesteps, args.num_ts_print, n_proc,
+               all_component_dependencies, sypd, chpsy, plots_path)
+
 def main_average_computation(cpl_model_names, data, final_field_results, all_possible_ts, ts_ids_to_study, timesteps):
     # Start main computation
     for component in cpl_model_names:
@@ -234,8 +238,32 @@ def main_average_computation(cpl_model_names, data, final_field_results, all_pos
         final_field_results[component] = pd.DataFrame(field_data_means,
                                                       columns=["Field_id", "Waiting", "Interpolation",
                                                                "Sending", "Total"])
+        get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
+                               timesteps)
+
 def main_minmax_computation():
     pass
+
+
+def get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
+                           timesteps):
+    # Get info by coupling step
+    start_ts = data_c[data_c.tsid <= ts_ids_to_study[-1]].groupby(['tsid']).timer_strt.min()
+    if len(start_ts) < 2:
+        sys.exit("\nERROR: Component %s does not have enough information to provide the detailed analysis per "
+                 "coupling step.\nTry increasing the 'num_ts_print' or adding this component to the list "
+                 "'components_to_ignore'" % component)
+    res = [y - x for x, y in zip(start_ts, start_ts[1:])]
+    ts_total_time = pd.Series(res, name='Component', index=start_ts.index[:-1])
+    ts_lengths = ts_total_time - (acc_time_waiting.loc[:start_ts.index[-2]] +
+                                  acc_time_interpo.loc[:start_ts.index[-2]] +
+                                  acc_time_sending.loc[:start_ts.index[-2]])
+    timesteps[component] = pd.concat([ts_lengths, acc_time_waiting.loc[:start_ts.index[-2]],
+                                      acc_time_interpo.loc[:start_ts.index[-2]],
+                                      acc_time_sending.loc[:start_ts.index[-2]]], axis=1)
+    timesteps[component].columns = ["Component", "Waiting", "Interpolation", "Sending"]
+    common_idx = pd.DataFrame(0, index=ts_ids_to_study[:-1], columns=timesteps[component].columns)
+    timesteps[component] = common_idx.add(timesteps[component], fill_value=0)
 
 
 def write_results(cpl_model_names, field_frames, method, final_field_results, jitter, all_component_dependencies,
@@ -299,7 +327,7 @@ def write_results(cpl_model_names, field_frames, method, final_field_results, ji
         component_exe_cost[component] = (component_exe_time[component] / 3600) * n_proc[component]
         component_cost[component] = (cpl_execution_time / 3600) * n_proc[component]
 
-        # Write the component dependencies
+        # Write the component dependencies #TODO
         # out_file.write("\n\n\nDependencies:\n\n")
         # other_components = [x for x in cpl_model_names if not x in component]
         # for to_component in other_components:
@@ -385,6 +413,196 @@ def write_results(cpl_model_names, field_frames, method, final_field_results, ji
 
     sypd["Coupled"] = cpl_sypd
     return sypd, chpsy
+
+
+# Attach a text label above each bar displaying its height.
+def autolabel(rects, ax):
+    for rect in rects:
+        height = int(rect.get_height())
+        ax.annotate('{}'.format(height),
+                    xy=(rect.get_x() + rect.get_width() / 2, height),
+                    xytext=(0, 3),  # 3 points vertical offset
+                    textcoords="offset points",
+                    ha='center', va='bottom')
+
+
+def autolabelf(rects, ax):
+    for rect in rects:
+        height = round(float(rect.get_height()), 2)
+        ax.annotate('{}'.format(height),
+                    xy=(rect.get_x() + rect.get_width() / 2, height),
+                    xytext=(0, 3),  # 3 points vertical offset
+                    textcoords="offset points",
+                    ha='center', va='bottom')
+
+
+def show_plots(cpl_model_names, final_field_results, cpl_execution_time, timesteps, num_ts_print, n_proc,
+               all_component_dependencies, sypd, chpsy, plots_path):
+    calculation_time = list()
+    communication_time = list()
+    total_waiting = {}
+    total_interpo = {}
+    total_sending = {}
+    total_waiting_cost = {}
+    total_interpo_cost = {}
+    total_sending_cost = {}
+    total_cpl_cost = {}
+    total_component_exe_time = {}
+
+    c = 0
+    fig1, ax1 = plt.subplots(1, len(cpl_model_names), figsize=(len(cpl_model_names) * 4, 3), sharey=True)
+    fig2, ax2 = plt.subplots(1, len(cpl_model_names), figsize=(len(cpl_model_names) * 2 + 1, 3), sharey=True)
+    for component in cpl_model_names:
+        # Total component/coupling time
+        total_waiting[component] = final_field_results[component].Waiting.sum()
+        total_interpo[component] = final_field_results[component].Interpolation.sum()
+        total_sending[component] = final_field_results[component].Sending.sum()
+        total_waiting_cost[component] = total_waiting[component] * n_proc[component]
+        total_interpo_cost[component] = total_interpo[component] * n_proc[component]
+        total_sending_cost[component] = total_sending[component] * n_proc[component]
+        total_cpl_cost[component] = total_waiting_cost[component] + total_interpo_cost[component] + total_sending_cost[component]
+        total_component_exe_time[component] = cpl_execution_time - final_field_results[component].Total.sum()
+
+        # Plot time in each event per component
+        names = ['component', 'interp', "waiting", "sending"]
+        total_values = [total_component_exe_time[component], total_interpo[component], total_waiting[component],
+                        total_sending[component]]
+        ax1[c].bar(names, total_values, width=0.5, color=['C0', 'C2', 'C1', 'C8'])
+        ax1[0].set_ylabel('time (s)')
+        ax1[c].set_title(component)
+
+        # Plot component dependencies #TODO
+        # all_component_dependencies[component].plot.bar(ax=ax2[c], stacked=True, legend=False, title=component,
+        #                                                color=['C8', 'C2', 'C1'])
+
+        # Old lucia measurements
+        Cn = total_component_exe_time[component] + total_interpo[component]
+        calculation_time.append(Cn)
+        En = total_waiting[component] + total_sending[component]
+        communication_time.append(En)
+
+        # Increment subplot counter
+        c += 1
+
+    fig1.tight_layout()
+    fig1.suptitle('Time spent in each event', y=1.05)
+    fig1.savefig(plots_path + 'time_per_event.png', bbox_inches='tight')
+    h, l = ax2[-1].get_legend_handles_labels()
+    ax2[-1].legend(reversed(h), reversed(l), bbox_to_anchor=(1.02, 0.3),
+                   loc="lower left", prop={'size': 8}, borderaxespad=0)
+    ax2[0].set_ylabel("time (s)")
+    fig2.tight_layout()
+    fig2.suptitle('Dependencies between components', y=1.05)
+    fig2.savefig(plots_path + 'dependencies.png', bbox_inches='tight')
+
+    # Stacked plot of all components
+    fig3, ax3 = plt.subplots(figsize=(len(cpl_model_names) * 2, 3))
+    ax3.set_title("Time spent in each event of OASIS")
+    ax3.bar(cpl_model_names, total_component_exe_time.values(), width=0.7, color='C0')
+    offset = list(total_component_exe_time.values())
+    ax3.bar(cpl_model_names, total_waiting.values(), width=0.7, bottom=offset, color='C1')
+    offset = [x + y for x, y in zip(offset, list(total_waiting.values()))]
+    ax3.bar(cpl_model_names, total_interpo.values(), width=0.7, bottom=offset, color='C2')
+    offset = [x + y for x, y in zip(offset, list(total_interpo.values()))]
+    ax3.bar(cpl_model_names, total_sending.values(), width=0.7, bottom=offset, color='C8')
+    ax3.legend(labels=['Component', 'Waiting', 'Interpolation', 'Sending'], bbox_to_anchor=(1.05, 1),
+               loc="upper left", borderaxespad=0, prop={'size': 8})
+    ax3.set_ylabel("Elapsed time (s)")
+    fig3.tight_layout()
+    fig3.savefig(plots_path + 'stackedevents.png', bbox_inches='tight')
+
+    # Plot SYPD
+    colors = ['c'] * len(cpl_model_names) + ['b']
+    fig4, ax4 = plt.subplots(figsize=(len(cpl_model_names)*2, 3))
+    rects1 = ax4.bar(list(sypd.keys()), list(sypd.values()), width=0.5, color=colors)
+    ax4.set_ylabel("SYPD")
+    ax4.set_title("SYPD per component and coupled")
+    autolabelf(rects1, ax4)
+    fig4.savefig(plots_path + 'SYPD.png', bbox_inches='tight')
+
+    # Plot CHPSY. Coupled deleted since its not a fair comparison
+    fig5, ax5 = plt.subplots(figsize=(len(cpl_model_names)*1.5, 3))
+    ax5.bar(list(chpsy.keys()), list(chpsy.values()), width=0.5, color='g')
+    ax5.set_ylabel("CHPSY")
+    ax5.set_title("CHPSY per component")
+    fig5.savefig(plots_path + 'CHPSY.png', bbox_inches='tight')
+
+    # Old lucia plot
+    x = np.arange(len(cpl_model_names))
+    width = 0.35
+    fig6, ax6 = plt.subplots(figsize=(len(cpl_model_names) * 2, 5))
+    rects1 = ax6.bar(x - width / 2, calculation_time, width, label="Calculation time (Cn)", color='g')
+    rects2 = ax6.bar(x + width / 2, communication_time, width, label="Communication time (En)", color='r')
+    ax6.set_ylabel("Elapsed time (s)")
+    ax6.set_title("OASIS coupled model components\n"
+                  "Calculation time (green) vs coupling exchange duration\n"
+                  "including the time spent waiting slower models (red)")
+    ax6.set_xticks(x)
+    ax6.set_xticklabels(cpl_model_names)
+    ax6.legend(bbox_to_anchor=(0, -0.2), loc="center left", borderaxespad=0)
+
+    autolabel(rects1, ax6)
+    autolabel(rects2, ax6)
+    fig6.tight_layout()
+    fig6.savefig(plots_path + 'oasis.png', bbox_inches='tight')
+
+    if num_ts_print > 0:
+        # Plot pattern
+        plot_width = math.ceil(num_ts_print / 3)
+        fig7, ax7 = plt.subplots(len(cpl_model_names), 1, figsize=(plot_width, len(cpl_model_names)*6), sharey=True)
+        fig8, ax8 = plt.subplots(len(cpl_model_names), 1, figsize=(plot_width, len(cpl_model_names)*6), sharey=True)
+
+        c = 0
+        for component in cpl_model_names:
+            data_to_print = timesteps[component]
+            data_to_print['Time'] = pd.to_timedelta(data_to_print.index, unit='s')
+
+            # Plot component timesteps
+            data_to_print.plot(ax=ax7[c], kind='bar', x='Time', y='Component',
+                               legend=False, color=["C0"], title=component)
+            ax7[c].set_ylabel("time (s)")
+            ax7[c].set_xlabel("cpl step")
+
+            # Plot coupling timesteps
+            data_to_print.plot.bar(ax=ax8[c], x='Time', stacked=True, legend=False,
+                                   color=['C0', 'C1', 'C2', 'C8'], title=component)
+            ax8[c].set_ylabel("time (s)")
+            ax8[c].set_xlabel("timestep")
+            c += 1
+
+        fig7.tight_layout()
+        fig7.suptitle('Component time per coupling step', y=1)
+        fig7.savefig(plots_path + 'timesteps.png')
+        h, l = ax8[0].get_legend_handles_labels()
+        ax8[0].legend(reversed(h), reversed(l), bbox_to_anchor=(0, 1.02), loc="lower left", borderaxespad=0)
+        fig8.tight_layout()
+        fig8.suptitle('Waiting (MPI_get), component (component_ts) and \ninterpolation + send (interpo) time '
+                      'per coupling step', y=1)
+        fig8.savefig(plots_path + 'coupling_steps.png')
+
+    # Pie plot with computing cost of each coupling event
+    fig9, ax9 = plt.subplots(figsize=(16, 12))
+    fig9.suptitle('Computing cost of each coupling event')
+    width = 0.3
+    cm = plt.get_cmap("tab20c")
+    cout = cm(np.arange(len(cpl_model_names)) * 4)
+    pie, _ = ax9.pie(list(total_cpl_cost.values()), radius=1, colors=cout, labels=list(total_cpl_cost.keys()))
+    plt.setp(pie, width=width, edgecolor='white')
+    values = list()
+    labels = []
+    for component in cpl_model_names:
+        values.extend([total_waiting_cost[component], total_interpo_cost[component], total_sending_cost[component]])
+        labels.extend([component + " waiting", component + " interpo", component + " send"])
+    a = list(np.arange(4*len(cpl_model_names)))
+    b = list(np.arange(4*len(cpl_model_names), step=4))
+    cin = cm(list(set(a) - set(b)))
+    plt.legend()
+    pie2, _ = ax9.pie(values, radius=1-width, labeldistance=0.7, colors=cin, labels=labels)
+    plt.setp(pie2, width=width, edgecolor='white')
+    plt.legend()
+
+    fig9.tight_layout()
+    fig9.savefig(plots_path + "core-hours_cpl_event.png")
 
 
 # Run
