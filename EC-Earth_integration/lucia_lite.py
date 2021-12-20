@@ -185,7 +185,7 @@ def main():
                                total_dependencies)
 
     # Write to CSV
-    sypd, chpsy = write_results(cpl_model_names, field_frames, args.method, final_field_results, jitter,
+    sypd, chpsy = write_results(cpl_model_names, field_frames, args.method, final_field_results, jitter, timesteps,
                                 all_component_dependencies, cpl_execution_time, n_proc, total_n_proc_cpl_components,
                                 simulated_time, number_cpl_ts, csv_path)
 
@@ -344,7 +344,8 @@ def main_average_computation(cpl_model_names, data, final_field_results, all_pos
         final_field_results[component] = pd.DataFrame(field_data_means,
                                                       columns=["Field_id", "Waiting", "Interpolation",
                                                                "Sending", "Total"])
-        get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
+        if len(ts_ids_to_study) > 2:
+            get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
                                timesteps)
 
 
@@ -404,7 +405,9 @@ def main_minmax_computation(cpl_model_names, data, final_field_results_minmax, j
         final_field_results_minmax[component] = pd.DataFrame(field_data_minmax,
                                                              columns=["Field_id", "Waiting", "Interpolation",
                                                                       "Sending", "Total"])
-        get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
+
+        if len(ts_ids_to_study) > 2:
+            get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
                                timesteps)
 
 
@@ -451,7 +454,7 @@ def get_component_dependencies(cpl_model_names, field_frames, final_field_result
         total_dependencies[component] = total_value
 
 
-def write_results(cpl_model_names, field_frames, method, final_field_results, jitter, all_component_dependencies,
+def write_results(cpl_model_names, field_frames, method, final_field_results, jitter, timesteps, all_component_dependencies,
                   cpl_execution_time, n_proc, total_n_proc_cpl_components, simulated_time, number_cpl_ts, csv_path):
     total_waiting = {}
     total_interpo = {}
@@ -482,6 +485,12 @@ def write_results(cpl_model_names, field_frames, method, final_field_results, ji
         out_fields.write("%s fields:\n\n" % component)
         field_frames[component].to_csv(out_fields, float_format='%g', mode="a", index=False)
         out_fields.write("\n--------------------------------\n\n\n")
+
+        # Write time in component, get, interpo and put for each coupling step
+        if component in timesteps:
+            out_ts = open( "./lucia_lite_results/" + component + "_ts.csv", "w") 
+            timesteps[component].to_csv(out_ts, float_format='%.3f', mode="w", index=True)
+
 
         # Write the coupling time of each field
         out_file = open(file_out, "w")
@@ -731,7 +740,7 @@ def show_plots(cpl_model_names, final_field_results, cpl_execution_time, timeste
     fig6.tight_layout()
     fig6.savefig(plots_path + 'oasis.png', bbox_inches='tight')
 
-    if num_ts_print > 0:
+    if num_ts_print > 2:
         # Plot pattern
         plot_width = math.ceil(num_ts_print / 3)
         fig7, ax7 = plt.subplots(len(cpl_model_names), 1, figsize=(plot_width, len(cpl_model_names)*6), sharey=True)
