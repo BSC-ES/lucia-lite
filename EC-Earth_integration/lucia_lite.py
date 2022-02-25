@@ -15,7 +15,7 @@ def main():
 
     # Set path to data and folders to save the results of Lucia
     print(os.getcwd())
-    data_path = '/home/sergi/PycharmProjects/lucia-alternative/data_new_lucia_lite'
+    data_path = '../data_test_auto-lb/'
     csv_path = './lucia_lite_results/'
     plots_path = './lucia_lite_plots/'
 
@@ -78,6 +78,7 @@ def main():
     component_ids = {}
     ts_ids = {}
     timesteps = {}
+    ts_length = {}
     jitter = {}
 
     # Get information from all components by reading only the master file
@@ -132,7 +133,7 @@ def main():
     for component in cpl_model_names:
         # Read data form lucia files
         print("\nReading %s: " % component, end='')
-        data_df, num_files, num_files_cpl = read_data(component_ids[component], first_ts_id,
+        data_df, num_files, num_files_cpl, ts_mean_length = read_data(component_ids[component], first_ts_id,
                                                       last_ts_id, data_path)
         print("%s has executed %d coupling steps. Only %d are taken into account for the study"
               % (component, number_ts_executed[component], number_cpl_ts[component]))
@@ -144,6 +145,7 @@ def main():
         total_n_proc_cpl_components += n_proc[component]
         n_files_read_cpl[component] = num_files_cpl
         data[component] = data_df
+        ts_length[component] = ts_mean_length
 
     # Store fields information
     for component in cpl_model_names:
@@ -176,9 +178,9 @@ def main():
     get_coupling_interchanges(field_frames,cpl_model_names)
 
     if args.method == "average":
-        main_average_computation(cpl_model_names, data, final_field_results, all_possible_ts, ts_ids_to_study, timesteps)
+        main_average_computation(cpl_model_names, data, final_field_results, all_possible_ts, ts_length, ts_ids_to_study, timesteps)
     elif args.method == "minmax":
-        main_minmax_computation(cpl_model_names, data, final_field_results, jitter, all_possible_ts, ts_ids_to_study,
+        main_minmax_computation(cpl_model_names, data, final_field_results, jitter, all_possible_ts, ts_length, ts_ids_to_study,
                                 timesteps)
     # Find dependencies between components
     get_component_dependencies(cpl_model_names, field_frames, final_field_results, all_component_dependencies,
@@ -245,7 +247,20 @@ def read_data(component_id, first_ts_id, last_ts_id, data_path):
     # Concat the data from all MPI slave processes.
     data_df = pd.concat(list_of_data, axis=0, ignore_index=True)
 
-    return data_df, num_files_to_read, num_files_cpl
+    # Use information per MPI processes to get the timestep information
+    ts_min_time_process = list(map(lambda i: i.groupby(["Timestep"]).Time.min(), list_of_data))
+    df_ts_min_time = pd.concat(ts_min_time_process, axis=1)
+    ts_mean_start_time = abs(df_ts_min_time.mean(axis=1).diff(-1))
+
+    ts_wait_process_before = list(
+        map(lambda i: i[i.Order == "Before"][i.Action == "MPI_get"].groupby(["Timestep"]).Time.sum(), list_of_data))
+    ts_wait_process_after = list(
+        map(lambda i: i[i.Order == "After"][i.Action == "MPI_get"].groupby(["Timestep"]).Time.sum(), list_of_data))
+    df_ts_wait_after_time = pd.concat(ts_wait_process_after, axis=1)
+    df_ts_wait_before_time = pd.concat(ts_wait_process_before, axis=1)
+    ts_mean_wait_time = df_ts_wait_after_time.mean(axis=1) - df_ts_wait_before_time.mean(axis=1)
+
+    return data_df, num_files_to_read, num_files_cpl, ts_mean_start_time
 
 
 def prepare_dataframe(data_in):
@@ -293,7 +308,7 @@ def get_coupling_interchanges(field_frames,cpl_model_names):
 
 
 # Find the time spent in the coupling per field
-def main_average_computation(cpl_model_names, data, final_field_results, all_possible_ts, ts_ids_to_study, timesteps):
+def main_average_computation(cpl_model_names, data, final_field_results, all_possible_ts, ts_length, ts_ids_to_study, timesteps):
     for component in cpl_model_names:
         data_c = data[component].reset_index(drop=True)
         field_data_means = []
@@ -345,11 +360,11 @@ def main_average_computation(cpl_model_names, data, final_field_results, all_pos
                                                       columns=["Field_id", "Waiting", "Interpolation",
                                                                "Sending", "Total"])
         if len(ts_ids_to_study) > 2:
-            get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
-                               timesteps)
+            get_info_coupling_step(component, ts_length[component], ts_ids_to_study, acc_time_waiting, acc_time_interpo,
+                                   acc_time_sending, timesteps)
 
 
-def main_minmax_computation(cpl_model_names, data, final_field_results_minmax, jitter, all_possible_ts, ts_ids_to_study,
+def main_minmax_computation(cpl_model_names, data, final_field_results_minmax, jitter, all_possible_ts, ts_mean_start_time, ts_ids_to_study,
                             timesteps):
     for component in cpl_model_names:
         data_c = data[component].reset_index(drop=True)
@@ -407,26 +422,24 @@ def main_minmax_computation(cpl_model_names, data, final_field_results_minmax, j
                                                                       "Sending", "Total"])
 
         if len(ts_ids_to_study) > 2:
-            get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
-                               timesteps)
+            get_info_coupling_step(component, ts_mean_start_time, ts_ids_to_study, acc_time_waiting, acc_time_interpo,
+                                   acc_time_sending, timesteps)
 
 
-def get_info_coupling_step(data_c, component, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
+def get_info_coupling_step(component, ts_length, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending,
                            timesteps):
     # Get info by coupling step
-    start_ts = data_c[data_c.Timestep <= ts_ids_to_study[-1]].groupby(['Timestep']).Time.min()
-    if len(start_ts) < 2:
+    ts_length_to_study = ts_length[ts_length.index <= ts_ids_to_study[-1]]
+    if len(ts_length_to_study) < 2:
         sys.exit("\nERROR: Component %s does not have enough information to provide the detailed analysis per "
                  "coupling step.\nTry increasing the 'num_ts_print' or adding this component to the list "
                  "'components_to_ignore'" % component)
-    res = [y - x for x, y in zip(start_ts, start_ts[1:])]
-    ts_total_time = pd.Series(res, name='Component', index=start_ts.index[:-1])
-    ts_lengths = ts_total_time - (acc_time_waiting.loc[:start_ts.index[-2]] +
-                                  acc_time_interpo.loc[:start_ts.index[-2]] +
-                                  acc_time_sending.loc[:start_ts.index[-2]])
-    timesteps[component] = pd.concat([ts_lengths, acc_time_waiting.loc[:start_ts.index[-2]],
-                                      acc_time_interpo.loc[:start_ts.index[-2]],
-                                      acc_time_sending.loc[:start_ts.index[-2]]], axis=1)
+    ts_component_time = ts_length_to_study - (acc_time_waiting.loc[:ts_length_to_study.index[-2]] +
+                                         acc_time_interpo.loc[:ts_length_to_study.index[-2]] +
+                                         acc_time_sending.loc[:ts_length_to_study.index[-2]])
+    timesteps[component] = pd.concat([ts_component_time, acc_time_waiting.loc[:ts_length_to_study.index[-2]],
+                                      acc_time_interpo.loc[:ts_length_to_study.index[-2]],
+                                      acc_time_sending.loc[:ts_length_to_study.index[-2]]], axis=1)
     timesteps[component].columns = ["Component", "Waiting", "Interpolation", "Sending"]
     common_idx = pd.DataFrame(0, index=ts_ids_to_study[:-1], columns=timesteps[component].columns)
     timesteps[component] = common_idx.add(timesteps[component], fill_value=0)
@@ -610,16 +623,6 @@ def write_results(cpl_model_names, field_frames, method, final_field_results, ji
 
 
 # Attach a text label above each bar displaying its height.
-def autolabel(rects, ax):
-    for rect in rects:
-        height = int(rect.get_height())
-        ax.annotate('{}'.format(height),
-                    xy=(rect.get_x() + rect.get_width() / 2, height),
-                    xytext=(0, 3),  # 3 points vertical offset
-                    textcoords="offset points",
-                    ha='center', va='bottom')
-
-
 def autolabelf(rects, ax):
     for rect in rects:
         height = round(float(rect.get_height()), 2)
@@ -735,8 +738,8 @@ def show_plots(cpl_model_names, final_field_results, cpl_execution_time, timeste
     ax6.set_xticklabels(cpl_model_names)
     ax6.legend(bbox_to_anchor=(0, -0.2), loc="center left", borderaxespad=0)
 
-    autolabel(rects1, ax6)
-    autolabel(rects2, ax6)
+    autolabelf(rects1, ax6)
+    autolabelf(rects2, ax6)
     fig6.tight_layout()
     fig6.savefig(plots_path + 'oasis.png', bbox_inches='tight')
 
