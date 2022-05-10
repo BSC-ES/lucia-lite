@@ -15,7 +15,7 @@ def main():
 
     # Set path to data and folders to save the results of Lucia
     print(os.getcwd())
-    data_path = '../data_test_auto-lb/'
+    data_path = '.'
     csv_path = './lucia_lite_results/'
     plots_path = './lucia_lite_plots/'
 
