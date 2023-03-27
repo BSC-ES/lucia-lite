@@ -51,7 +51,7 @@ def main():
     print("%d timesteps will be analysed" % args.num_ts_print)
 
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
-    # Maping of the binary names in EC-Earth (runoffi mapper -> RNFMAP, AMIP forcing -> AMIPFORC,
+    # Mapping of the binary names in EC-Earth (runoff mapper -> RNFMAP, AMIP forcing -> AMIPFORC,
     # XIOS -> xios.x, NEMO -> oceanx, IFS -> ATMIFS, LPJG -> lpjg, TM5 -> ctm5mp)
     components_to_ignore = []
     print("Ignoring components: ", components_to_ignore)
@@ -175,7 +175,7 @@ def main():
     simulated_time = max_ts - min_ts
 
     # Find the field interchanges between components. Stored in field_frames
-    get_coupling_interchanges(field_frames,cpl_model_names)
+    get_coupling_interchanges(field_frames, cpl_model_names)
 
     if args.method == "average":
         main_average_computation(cpl_model_names, data, final_field_results, all_possible_ts, ts_length, ts_ids_to_study, timesteps)
@@ -276,6 +276,11 @@ def prepare_dataframe(data_in):
     fields.Field_id = fields.Field_id.astype(int)
 
     data[["Timestep", "Field_id"]] = data[["Timestep", "Field_id"]].astype(int)
+
+    # Use the first timer as basetime
+    if data.shape[0] > 0:
+        basetime = data.Time.iloc[0]
+        data.Time = data.Time - basetime
 
     return fields, data
 
@@ -501,7 +506,7 @@ def write_results(cpl_model_names, field_frames, method, final_field_results, ji
 
         # Write time in component, get, interpo and put for each coupling step
         if component in timesteps:
-            out_ts = open( "./lucia_lite_results/" + component + "_ts.csv", "w") 
+            out_ts = open("./lucia_lite_results/" + component + "_ts.csv", "w")
             timesteps[component].to_csv(out_ts, float_format='%.3f', mode="w", index=True)
 
 
