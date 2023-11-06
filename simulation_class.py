@@ -1,0 +1,549 @@
+import os.path
+import sys
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.patches as patches
+import math
+from component_class import Component
+
+
+# Attach a text label above each bar displaying its height.
+def autolabelf(rects, ax):
+    for rect in rects:
+        height = round(float(rect.get_height()), 2)
+        ax.annotate('{}'.format(height),
+                    xy=(rect.get_x() + rect.get_width() / 2, height),
+                    xytext=(0, 3),  # 3 points vertical offset
+                    textcoords="offset points",
+                    ha='center', va='bottom')
+
+
+class Simulation:
+    def __init__(self, config):
+        self.config = config
+        self.standalone_components = []
+        self.coupled_components = []
+        self.number_coupled_components = None
+        self.coupled_component_names = []
+        self.total_nprocs = None
+        self.first_ts_id = None
+        self.last_ts_id = None
+        self.number_cpl_ts = None
+        self.all_possible_ts = []
+        self.ts_ids_to_study = None
+
+        # Performance metrics
+        self.coupled_execution_time = None
+        self.coupled_execution_cost = None
+        self.simulation_length = None
+        self.sypd = None
+        self.chsy = None
+        self.coupling_cost = None
+
+    # Call the read methods for each component. Append the component to the list of components if not ignored
+    def read_all_components(self):
+        # Read data from each component
+        for component_number in range(1, self.config.number_of_components + 1):
+            component = Component(component_number, self.config)
+            component.read_data()
+            is_ignored = component.name in self.config.components_to_ignore
+            is_not_coupled = component.fields.empty
+
+            # Check if the component should be ignored and append it to the list
+            if not is_ignored:
+                if is_not_coupled:
+                    print("Component %s is not coupled." % component.name)
+                    self.standalone_components.append(component)
+                else:
+                    self.coupled_components.append(component)
+            else:
+                print("Component %s is ignored." % component.name)
+
+        # Get the number of components and their names
+        self.number_coupled_components = len(self.coupled_components)
+        self.coupled_component_names = [component.name for component in self.coupled_components]
+                    
+    # The component that communicates more frequently with OASIS is used to check that parameters ignore_init_ts and
+    # ignore_end_ts are valid. Then, the first and last coupling steps IDs, and the timestep_ids_to_study of the coupled
+    # execution are calculated
+    def get_ts_info(self):
+        # The number of timesteps of the Simulation is set to the maximum number of timesteps of all components
+        most_frequent_coupled_component = max(self.coupled_components, key=lambda c: c.number_ts)
+        if most_frequent_coupled_component.number_ts <= (self.config.ignore_init_ts + self.config.ignore_end_ts):
+            sys.exit(
+                "\nERROR: more coupling steps to ignore than simulated! Check ignore_init_ts and ignore_end_ts values.")
+        # Check if the number of coupling steps to analyze is greater than the number of coupling steps executed after
+        # ignoring the first and last coupling steps
+        if self.config.num_ts_print > most_frequent_coupled_component.number_ts - (
+                self.config.ignore_init_ts + self.config.ignore_end_ts):
+            sys.exit("\nERROR: More coupling steps to analyze than the ones executed. Try reducing 'num_ts_print'.")
+
+        # Get first and last timestep ids to be analyzed
+        self.first_ts_id = most_frequent_coupled_component.ts_ids[self.config.ignore_init_ts]
+        self.last_ts_id = most_frequent_coupled_component.ts_ids[-(self.config.ignore_end_ts + 1)]
+
+        # Print the component name, number of timesteps, and the first and last coupling steps to be analyzed
+        print("The max number of coupling steps executed is %d by component %s."
+              % (most_frequent_coupled_component.number_ts, most_frequent_coupled_component.name))
+        print("Only coupling steps between %d and %d (%s , %s) are taken into account for the study. "
+              % (self.first_ts_id, self.last_ts_id, pd.to_timedelta(self.first_ts_id, unit='s'),
+                 pd.to_timedelta(self.last_ts_id, unit='s')))
+
+        # Delete the first and last coupling steps of the execution from all components
+        [component.delete_init_end_ts(self.first_ts_id, self.last_ts_id) for component in
+         self.coupled_components]
+
+        # Get number of coupling steps executed (using the Master process) and the coupling step IDS that will be
+        # studied in detail
+        for component in self.coupled_components:
+            valid_ts = component.ts_ids[(component.ts_ids >= self.first_ts_id) & (component.ts_ids <= self.last_ts_id)]
+            component.number_cpl_ts = len(valid_ts)
+            self.all_possible_ts = list(set(self.all_possible_ts) | set(valid_ts))
+        self.all_possible_ts.sort()
+        self.ts_ids_to_study = self.all_possible_ts[:self.config.num_ts_print]
+        self.number_cpl_ts = len(self.all_possible_ts)
+
+    def get_performance_metrics(self):
+        # Get the first and last event times of the coupled execution
+        min_event_strt = min([component.data.timer_strt.min() for component in self.coupled_components])
+        max_event_stop = max([component.data.timer_stop.max() for component in self.coupled_components])
+        self.coupled_execution_time = max_event_stop - min_event_strt
+
+        # Get the first and last coupling steps executed over all components
+        first_ts_id = min([component.ts_ids[0] for component in self.coupled_components])
+        last_ts_id = max([component.ts_ids[-1] for component in self.coupled_components])
+        self.simulation_length = last_ts_id - first_ts_id
+
+        # Get the total number of processes used by all components
+        self.total_nprocs = sum([component.nproc for component in self.coupled_components])
+
+        # Get the SYPD and CHSY
+        self.sypd = (self.simulation_length / 365) / self.coupled_execution_time
+        self.chsy = self.total_nprocs * (24 * self.sypd)
+
+    def main_computation(self):
+        # Start main computation
+        for component in self.coupled_components:
+            data_c = component.data
+            field_data_means = []
+            acc_time_waiting = pd.Series(0, index=self.all_possible_ts)
+            acc_time_sending = pd.Series(0, index=self.all_possible_ts)
+            acc_time_interpo = pd.Series(0, index=self.all_possible_ts)
+
+            # Iterate for every field_id
+            for field_id in data_c.field_id.unique():
+                # Get data from a single field and store it on data_field.
+                data_field = data_c[data_c.field_id == field_id]
+
+                # Masks to filter MPI, interpolation, before and after operations
+                is_sending = data_field.action == "PUT"  # MPI_put (send)
+                is_waiting = data_field.action == "GET"  # MPI_get (receive)
+                is_interpo = data_field.action == "MAP"  # interpo (map)
+
+                # Compute time spent, update totals and save to list field_data
+                # MEAN
+                avg_time_interpo = data_field[is_interpo].groupby(["tsid"])["timer_stop"].mean() - \
+                                   data_field[is_interpo].groupby(["tsid"])["timer_strt"].mean()
+                avg_time_sending = data_field[is_sending].groupby(["tsid"])["timer_stop"].mean() - \
+                                   data_field[is_sending].groupby(["tsid"])["timer_strt"].mean()
+                avg_time_waiting = data_field[is_waiting].groupby(["tsid"])["timer_stop"].mean() - \
+                                   data_field[is_waiting].groupby(["tsid"])["timer_strt"].mean()
+
+                # Fix the index, so it corresponds to the list of timesteps executed by the component
+                avg_time_interpo = avg_time_interpo.reindex(index=self.all_possible_ts, copy=True, fill_value=0)
+                avg_time_sending = avg_time_sending.reindex(index=self.all_possible_ts, copy=True, fill_value=0)
+                avg_time_waiting = avg_time_waiting.reindex(index=self.all_possible_ts, copy=True, fill_value=0)
+
+                # Save the time accumulated per filed
+                if not avg_time_interpo.empty:
+                    acc_time_interpo += avg_time_interpo
+                if not avg_time_sending.empty:
+                    acc_time_sending += avg_time_sending
+                if not avg_time_waiting.empty:
+                    acc_time_waiting += avg_time_waiting
+
+                # Save results on field_data
+                field_total_cpl_time = (avg_time_interpo.sum() + avg_time_waiting.sum() + avg_time_sending.sum())
+                field_data_means.append(
+                    (field_id, avg_time_waiting.sum(), avg_time_interpo.sum(), avg_time_sending.sum(),
+                     field_total_cpl_time))
+
+            # Save results to a DataFrame
+            component.final_field_results = pd.DataFrame(field_data_means, columns=["field_id", "waiting",
+                                                                                    "interpolation", "sending",
+                                                                                    "total"])
+            component.get_info_coupling_steps(self.ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending)
+
+    def get_component_dependencies(self):
+        # (self.coupled_component_names, field_frames, final_field_results, all_component_dependencies, total_dependencies)
+        for component in self.coupled_components:
+            other_components = [x for x in self.coupled_components if x.name not in component.name]
+            frames = []
+            for to_component in other_components:
+                fields = component.fields[component.fields.destination_component == to_component]
+                fields_id = fields.field_id
+                df = component.final_field_results[component.final_field_results.field_id.isin(fields_id)]
+                frame = {'sending': df.sending.sum(), 'interpolation': df.interpolation.sum(), 'waiting': df.waiting.sum()}
+                df2 = pd.DataFrame(frame, index=[to_component])
+                frames.append(df2)
+            component.component_dependencies = pd.concat(frames)
+
+    def write_results(self):
+        print("\nWriting results...")
+        summary_file = os.path.join(self.config.results_path, "summary.txt")
+        out_summary = open(summary_file, "w")
+        fields_file = os.path.join(self.config.results_path, "oasis_fields.txt")
+        out_fields = open(fields_file, "w")
+        self.coupled_execution_cost = self.coupled_execution_time / 3600 * self.total_nprocs
+
+        for component in self.coupled_components:
+            file_out = os.path.join(self.config.results_path, component.name + ".txt")
+
+            # Write fields used by each component
+            out_fields.write("%s fields:\n\n" % component.name)
+            component.fields.to_csv(out_fields, float_format='%g', mode="a", index=False)
+            out_fields.write("\n--------------------------------\n\n\n")
+
+            # Write the coupling time of each field
+            out_file = open(file_out, "w")
+            out_file.write("Results for " + component.name + ":\n\n\n")
+            out_file.write("Time in interpolation or MPI per field:\n\n")
+            component.final_field_results.to_csv(out_file, float_format='%.3f', mode='a')
+
+            component.compute_metrics(self.coupled_execution_time, self.coupled_execution_cost, self.simulation_length)
+
+            # Write the component dependencies #TODO
+            # out_file.write("\n\n\nDependencies:\n\n")
+            # other_components = [x for x in self.coupled_component_names if not x in component]
+            # for to_component in other_components:
+            #     waiting = all_component_dependencies[component].loc[to_component, 'Waiting']
+            #     interpo = all_component_dependencies[component].loc[to_component, 'Interpolation']
+            #     sending = all_component_dependencies[component].loc[to_component, "Sending"]
+            #     total_coupling_time_to_component = waiting + interpo + sending
+            #     out_file.write("Component %s has an overhead of %.3f seconds \n"
+            #                    "(%.2f%% of the total execution time) due to coupling with %s\n\n"
+            #                    % (component, total_coupling_time_to_component,
+            #                       (total_coupling_time_to_component / coupled_execution_time) * 100, to_component))
+            #     all_component_dependencies[component].loc[[to_component]].to_csv(out_file, float_format='%.3f', mode='a')
+            #
+            # out_file.close()
+
+            out_file.write("\nsum:%.3g,%.3g,%.3g,%.3g" %
+                           (component.waiting_time, component.interpo_time, component.sending_time,
+                            component.total_time_in_cpl))
+
+            # Find the coupling cost
+            out_summary.write(component.name)
+            out_summary.write("\nNumber of processes: %d" % component.nproc)
+            out_summary.write("\nNumber of coupling steps: %d" % component.number_cpl_ts)
+            out_summary.write("\nCoupled component execution cost (coupled time (h) * num_proc): %.3f"
+                              % component.coupled_execution_cost)
+            out_summary.write("\nComponent useful execution time: %.3f (%.2f%%)"
+                              % (component.execution_time, component.percentual_execution_time))
+            out_summary.write("\nComponent total coupling time: %.3f (%.2f%%)"
+                              % (component.total_time_in_cpl, component.percentual_time_in_cpl))
+            out_summary.write("\n    ( cpl event:   Time(s) | Cost in core-hours (time(h) * num_proc)  )")
+            out_summary.write("\n    - Waiting:       %.3f  |  %.3f " % (component.waiting_time,
+                                                                         component.total_waiting_cost))
+            out_summary.write("\n    - Interpolation: %.3f  |  %.3f " % (component.interpo_time,
+                                                                         component.total_interpo_cost))
+            out_summary.write("\n    - Sending:       %.3f  |  %.3f " % (component.sending_time,
+                                                                         component.total_sending_cost))
+
+            out_summary.write("\n\n%s partial coupling cost: %.3f%%" % (component.name, component.percentual_cpl_cost))
+            out_summary.write("\n%s SYPD: %.3f" % (component.name, component.sypd))
+            out_summary.write("\n%s CHSY: %.3f" % (component.name, component.chsy))
+            if self.config.method == "minmax":
+                out_summary.write("\nMin/Max metrics:")
+                out_summary.write(
+                    "\n%s Cn: %.3f" % (component.name, component.execution_time + component.interpo_time))
+                out_summary.write(
+                    "\n%s En: %.3f" % (component.name, component.waiting_time + component.sending_time))
+                out_summary.write("\n%s Jitter: %.3f" % (component, component.jitter))
+            out_summary.write("\n\n-----------------------------------\n\n")
+
+        out_summary.write(
+            "\nHint: try to minimize the coupling event with higher cost among all components if possible\n")
+        # Make the sum of the execution_cost of each component in the simulation class
+        component_exe_cost = {component.name: component.execution_cost for component in self.coupled_components}
+        out_summary.write("\nTotal coupled execution time: %.3f" % self.coupled_execution_time)
+        components_execution_cost = sum([component.execution_cost for component in self.coupled_components])
+        self.coupling_cost = 1 - components_execution_cost / self.coupled_execution_cost
+        out_summary.write("\nTotal coupling cost: %.2f%%" % (self.coupling_cost * 100))
+        self.sypd = self.simulation_length / 365 / self.coupled_execution_time
+        out_summary.write("\nCoupled SYPD: %.2f" % self.sypd)
+        self.chsy = self.total_nprocs * 24 / self.sypd
+        out_summary.write("\nCoupled CHSY: %.2f" % self.chsy)
+        out_summary.close()
+
+        # Table of results
+        l_frames = []
+        for component in self.coupled_components:
+            frame = {'nproc': component.nproc, 'number_ts': component.number_cpl_ts,
+                     'exec_time': component.execution_time,
+                     'waiting_time': component.waiting_time, 'interpo_time': component.interpo_time,
+                     'sending_time': component.sending_time, 'SYPD': component.sypd, 'CHSY': component.sypd,
+                     'cpl_cost': component.percentual_cpl_cost}
+            tmp_df = pd.DataFrame(frame, index=[component.name])
+            l_frames.append(tmp_df)
+
+        # Add coupled data
+        frame = {'nproc': self.total_nprocs, 'number_ts': self.number_cpl_ts, 'exec_time': self.coupled_execution_time,
+                 'waiting_time': sum(component.waiting_time for component in self.coupled_components),
+                 'interpo_time': sum(component.interpo_time for component in self.coupled_components),
+                 'sending_time': sum(component.sending_time for component in self.coupled_components),
+                 'SYPD': self.sypd, 'CHSY': self.chsy, 'cpl_cost': (self.coupling_cost * 100)}
+
+        l_frames.append(pd.DataFrame(frame, index=["Coupled"]))
+        table_df = pd.concat(l_frames, axis=0, ignore_index=False)
+        table_df[['nproc', 'number_ts']] = table_df[['nproc', 'number_ts']].astype(int)
+        table_out = os.path.join(self.config.results_path, "table.csv")
+        table_out = open(table_out, mode='w')
+        table_df.to_csv(table_out, float_format='%.3f')
+        table_out.close()
+
+        print("\nCoupled SYPD: %.3f" % self.sypd)
+        print("Coupled CHSY: %.3f" % self.chsy)
+        print("Coupling cost: %.3f%%" % (self.coupling_cost * 100))
+
+    def show_plots(self):
+        print("\nPlotting results...")
+        self._plot_time_per_event()
+        self._plot_dependencies()
+        self._plot_stacked_events()
+        self._plot_sypd()
+        self._plot_chsy()
+        self._plot_old_lucia()
+        if self.config.num_ts_print > 0:
+            self._plot_timesteps()
+        # Pie plot with computing cost of each coupling event
+        self._plot_pie()
+        # self._plot_timeline()
+
+    def _plot_time_per_event(self):
+        fig, ax = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 4, 3), sharey=True)
+        for count, component in enumerate(self.coupled_components):
+            # Plot time in each event per component
+            names = ['component', 'interpo', "waiting", "sending"]
+            total_values = [component.execution_time, component.interpo_time, component.waiting_time,
+                            component.sending_time]
+            ax[count].bar(names, total_values, width=0.5, color=['C0', 'C2', 'C1', 'C8'])
+            ax[0].set_ylabel('time (s)')
+            ax[count].set_title(component.name)
+
+        fig.tight_layout()
+        fig.suptitle('Time spent in each event', y=1.05)
+        fig_name = os.path.join(self.config.plots_path, 'time_per_event.png')
+        fig.savefig(fig_name, bbox_inches='tight')
+
+    def _plot_dependencies(self):
+        pass
+        # fig2, ax2 = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 2 + 1, 3),
+        #                         sharey=True)
+        # for count, component in enumerate(self.coupled_components):
+        # Plot component dependencies #TODO
+        #     all_component_dependencies[component].plot.bar(ax=ax2[c], stacked=True, legend=False, title=component,
+        #                                                color=['C8', 'C2', 'C1'])
+        # h, l = ax2[-1].get_legend_handles_labels()
+        # ax2[-1].legend(reversed(h), reversed(l), bbox_to_anchor=(1.02, 0.3),
+        #                loc="lower left", prop={'size': 8}, borderaxespad=0)
+        # ax2[0].set_ylabel("time (s)")
+        # fig2.tight_layout()
+        # fig2.suptitle('Dependencies between components', y=1.05)
+        # fig_name = os.path.join(self.config.plots_path, 'dependencies.png')
+        # fig2.savefig(fig_name, bbox_inches='tight')
+
+    def _plot_stacked_events(self):
+        # Stacked plot of all components
+        fig, ax = plt.subplots(figsize=(self.number_coupled_components * 2, 3))
+        ax.set_title("Time spent in each event of OASIS")
+        list_total_component_exe_time = [component.execution_time for component in self.coupled_components]
+        list_total_component_waiting = [component.waiting_time for component in self.coupled_components]
+        list_total_component_interpo = [component.interpo_time for component in self.coupled_components]
+        list_total_component_sending = [component.sending_time for component in self.coupled_components]
+        ax.bar(self.coupled_component_names, list_total_component_exe_time, width=0.7, color='C0')
+        offset = list(list_total_component_exe_time)
+        ax.bar(self.coupled_component_names, list_total_component_waiting, width=0.7, bottom=offset, color='C1')
+        offset = [x + y for x, y in zip(offset, list(list_total_component_waiting))]
+        ax.bar(self.coupled_component_names, list_total_component_interpo, width=0.7, bottom=offset, color='C2')
+        offset = [x + y for x, y in zip(offset, list(list_total_component_interpo))]
+        ax.bar(self.coupled_component_names, list_total_component_sending, width=0.7, bottom=offset, color='C8')
+        ax.legend(labels=['Component', 'Waiting', 'Interpolation', 'Sending'], bbox_to_anchor=(1.05, 1),
+                   loc="upper left", borderaxespad=0, prop={'size': 8})
+        ax.set_ylabel("Elapsed time (s)")
+        fig.tight_layout()
+        fig_name = os.path.join(self.config.plots_path, 'stacked_events.png')
+        fig.savefig(fig_name, bbox_inches='tight')
+
+    # Plot SYPD
+    def _plot_sypd(self):
+        colors = ['c'] * self.number_coupled_components + ['b']
+        fig4, ax4 = plt.subplots(figsize=(self.number_coupled_components * 2, 3))
+        list_component_sypd = [component.sypd for component in self.coupled_components]
+        rects1 = ax4.bar(self.coupled_component_names, list_component_sypd, width=0.5, color=colors)
+        ax4.set_ylabel("SYPD")
+        ax4.set_title("SYPD per component and coupled")
+        autolabelf(rects1, ax4)
+        fig_name = os.path.join(self.config.plots_path, 'SYPD.png')
+        fig4.savefig(fig_name, bbox_inches='tight')
+
+    # Plot CHSY. Coupled deleted since its not a fair comparison
+    def _plot_chsy(self):
+        fig5, ax5 = plt.subplots(figsize=(self.number_coupled_components * 1.5, 3))
+        list_component_chsy = [component.chsy for component in self.coupled_components]
+        ax5.bar(self.coupled_component_names, list_component_chsy, width=0.5, color='g')
+        ax5.set_ylabel("CHPSY")
+        ax5.set_title("CHPSY per component")
+        fig_name = os.path.join(self.config.plots_path, 'CHSY.png')
+        fig5.savefig(fig_name, bbox_inches='tight')
+
+    def _plot_old_lucia(self):
+        # Old lucia plot
+        x = np.arange(self.number_coupled_components)
+        width = 0.35
+        fig6, ax6 = plt.subplots(figsize=(self.number_coupled_components * 2, 5))
+        rects1 = ax6.bar(x - width / 2, [component.calculation_time for component in self.coupled_components], width,
+                         label="Calculation time (Cn)", color='g')
+        rects2 = ax6.bar(x + width / 2, [component.communication_time for component in self.coupled_components], width,
+                         label="Communication time (En)", color='r')
+        ax6.set_ylabel("Elapsed time (s)")
+        ax6.set_title("OASIS coupled model components\n"
+                      "Calculation time (green) vs coupling exchange duration\n"
+                      "including the time spent waiting slower models (red)")
+        ax6.set_xticks(x)
+        ax6.set_xticklabels(self.coupled_component_names)
+        ax6.legend(bbox_to_anchor=(0, -0.2), loc="center left", borderaxespad=0)
+
+        autolabelf(rects1, ax6)
+        autolabelf(rects2, ax6)
+        fig6.tight_layout()
+        fig_name = os.path.join(self.config.plots_path, 'oasis.png')
+        fig6.savefig(fig_name, bbox_inches='tight')
+
+    def _plot_timesteps(self):
+        # Plot pattern
+        plot_width = math.ceil(self.config.num_ts_print / 3)
+        fig7, ax7 = plt.subplots(self.number_coupled_components, 1,
+                                 figsize=(plot_width, self.number_coupled_components * 6),
+                                 sharey=True)
+        fig8, ax8 = plt.subplots(self.number_coupled_components, 1,
+                                 figsize=(plot_width, self.number_coupled_components * 6),
+                                 sharey=True)
+
+        for count, component in enumerate(self.coupled_components):
+            data_to_print = component.timestep_results
+            data_to_print['Time'] = pd.to_timedelta(data_to_print.index, unit='s')
+
+            # Plot component timesteps
+            data_to_print.plot(ax=ax7[count], kind='bar', x='Time', y='Component',
+                               legend=False, color=["C0"], title=component)
+            ax7[count].set_ylabel("time (s)")
+            ax7[count].set_xlabel("cpl step")
+
+            # Plot coupling timesteps
+            data_to_print.plot.bar(ax=ax8[count], x='Time', stacked=True, legend=False,
+                                   color=['C0', 'C1', 'C2', 'C8'], title=component)
+            ax8[count].set_ylabel("time (s)")
+            ax8[count].set_xlabel("timestep")
+
+        fig7.tight_layout()
+        fig7.suptitle('Component time per coupling step', y=1)
+        fig_name = os.path.join(self.config.plots_path, 'timesteps.png')
+        fig7.savefig(fig_name)
+        h, l = ax8[0].get_legend_handles_labels()
+        ax8[0].legend(reversed(h), reversed(l), bbox_to_anchor=(0, 1.02), loc="lower left", borderaxespad=0)
+        fig8.tight_layout()
+        fig8.suptitle('Waiting (MPI_get), component (component_ts) and \ninterpolation + send (interpo) time '
+                      'per coupling step', y=1)
+        fig_name = os.path.join(self.config.plots_path, 'coupling_steps.png')
+        fig8.savefig(fig_name)
+
+    def _plot_pie(self):
+        fig9, ax9 = plt.subplots(figsize=(16, 12))
+        fig9.suptitle('Computing cost of each coupling event')
+        width = 0.3
+        cm = plt.get_cmap("tab20c")
+        cout = cm(np.arange(self.number_coupled_components) * 4)
+        list_component_cpl_cost = [component.percentual_cpl_cost for component in self.coupled_components]
+        pie, _ = ax9.pie(list_component_cpl_cost, radius=1, colors=cout, labels=self.coupled_component_names)
+        plt.setp(pie, width=width, edgecolor='white')
+        values = list()
+        labels = []
+        for component in self.coupled_components:
+            values.extend([component.total_waiting_cost, component.total_interpo_cost, component.total_sending_cost])
+            labels.extend([component.name + " waiting", component.name + " interpo", component.name + " sending"])
+        a = list(np.arange(4 * self.number_coupled_components))
+        b = list(np.arange(4 * self.number_coupled_components, step=4))
+        cin = cm(list(set(a) - set(b)))
+        plt.legend()
+        pie2, _ = ax9.pie(values, radius=1 - width, labeldistance=0.7, colors=cin, labels=labels)
+        plt.setp(pie2, width=width, edgecolor='white')
+        plt.legend()
+
+        fig9.tight_layout()
+        fig_name = os.path.join(self.config.plots_path, 'core-hours_cpl_event.png')
+        fig9.savefig(fig_name)
+
+    def _plot_timeline(self):
+        print("\nPlotting timeline...")
+        # Create a colormap for different actions
+        colors = {
+            'GET': 'C1',
+            'time_gap': 'C2',
+            'MAP': 'C3',
+            'PUT': 'C4'
+        }
+
+        # Initialize the plot
+        fig, ax = plt.subplots(figsize=(20, 9))
+        box_x = 0
+        box_y = 0
+        acc_nproc = 0
+        for component_number, component in enumerate(self.coupled_components):
+            df = component.data[['process_id', 'tsid', 'action', 'timer_strt', 'timer_stop']].copy()
+            time_gap_rows = pd.DataFrame(columns=df.columns)
+            time_gap_rows['process_id'] = df['process_id']
+            time_gap_rows['tsid'] = df['tsid']
+            time_gap_rows['action'] = 'time_gap'
+            time_gap_rows['timer_strt'] = df['timer_stop']
+            time_gap_rows['timer_stop'] = df['timer_strt'].shift(-1)
+
+            result_df = pd.concat([df, time_gap_rows]).sort_index().reset_index(drop=True)
+            result_df.dropna(inplace=True)
+            result_df['duration'] = result_df['timer_stop'] - result_df['timer_strt']
+            for it, proc in enumerate(result_df['process_id'].unique()):
+                # Get a dataframe of a single process_id
+                p_df = result_df[result_df['process_id'] == proc][0:100]
+
+                # Plot a single horizontal bar for each process_id
+                # Create a list of tuples containing 'timer_strt' and 'duration'
+                timer_strt_values = p_df['timer_strt'].values
+                timer_duration_values = p_df['duration'].values
+                timer_duration_tuples = list(zip(timer_strt_values, timer_duration_values))
+                # Create the mapping between the actions and the colors
+                timer_color_map = [colors[action] for action in p_df['action'].values]
+                position_nproc = 1 + acc_nproc * 10
+                print("position barh: ", position_nproc)
+                ax.broken_barh(timer_duration_tuples, (position_nproc, 8),
+                               facecolors=timer_color_map)
+
+                # Increment the counter of processes
+                acc_nproc += 1
+
+
+        positioning = [5 + 10 * n for n in range(self.total_nprocs)]
+        print("positioning: ", positioning)
+        ax.set_yticks(positioning, labels=[f'{n}' for n in range(self.total_nprocs)])
+
+        # Set labels and title
+        ax.set_ylim(0, 10 * self.total_nprocs)
+        ax.set_xlim(0, self.coupled_execution_time)
+        ax.set_xlabel('seconds since start')
+        # Set title with name of the component + "timeline plot"
+        ax.set_title('Timeline plot')
+
+        ax.grid(True)
+        plt.show()
+
+        print('Bye')
