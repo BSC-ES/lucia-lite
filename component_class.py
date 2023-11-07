@@ -11,8 +11,7 @@ def read_csv(full_name):
     return pd.read_csv(full_name,
                        names=["balance", "tsid", "field_id", "order", "action", "time"],
                        delim_whitespace=True,
-                       dtype={'tsid': str, 'field_id': str, 'order': str, 'action': str, 'time': float},
-                       usecols=["tsid", "field_id", "order", "action", "time"])
+                       dtype={'tsid': str, 'field_id': str, 'order': str, 'action': str, 'time': float}).iloc[:, 1:]
 
 
 def prepare_dataframe(data_in):
@@ -124,25 +123,26 @@ class Component:
             _, data_df = prepare_dataframe(df)
             # In case only the master process communicates with Oasis
             if not data_df.empty:
+                # Merge before and after events into the same row
+                data_df = data_df.pivot(index=['tsid', 'field_id', 'action'], columns='order', values='time').reset_index()
+                # Swap columns before and after
+                data_df[['Before', 'After']] = data_df[['After', 'Before']]
+                data_df.rename(columns={'Before': 'After', 'After': 'Before'}, inplace=True)
+                # data_df.columns.name = None
+                # Rename columns to use the timer_strt and timer_stop naming
+                data_df.rename(columns={'Before': 'timer_strt', 'After': 'timer_stop'}, inplace=True)
+
+                # Sort by timer_strt and reset the index
+                data_df = data_df.sort_values(by='timer_strt').reset_index(drop=True)
+
+                # Substitute the action column with the kind column
+                data_df['action'].replace({'MPI_put': 'PUT', 'MPI_get': 'GET', 'interpo': 'MAP'}, inplace=True)
+
+                # Add the process_id column
+                data_df['process_id'] = process_id
+
+                # Increment the counter for the number of files read
                 num_files_cpl += 1
-
-            # Merge before and after events into the same row
-            data_df = data_df.pivot(index=['tsid', 'field_id', 'action'], columns='order', values='time').reset_index()
-            # Swap columns before and after
-            data_df[['Before', 'After']] = data_df[['After', 'Before']]
-            data_df.rename(columns={'Before': 'After', 'After': 'Before'}, inplace=True)
-            # data_df.columns.name = None
-            # Rename columns to use the timer_strt and timer_stop naming
-            data_df.rename(columns={'Before': 'timer_strt', 'After': 'timer_stop'}, inplace=True)
-
-            # Sort by timer_strt and reset the index
-            data_df = data_df.sort_values(by='timer_strt').reset_index(drop=True)
-
-            # Substitute the action column with the kind column
-            data_df['action'].replace({'MPI_put': 'PUT', 'MPI_get': 'GET', 'interpo': 'MAP'}, inplace=True)
-
-            # Add the process_id column
-            data_df['process_id'] = process_id
 
             # Append the data from the current file to the list of data for merging
             list_of_data.append(data_df)

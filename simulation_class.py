@@ -319,7 +319,7 @@ class Simulation:
             self._plot_timesteps()
         # Pie plot with computing cost of each coupling event
         self._plot_pie()
-        # self._plot_timeline()
+        self._plot_timeline()
 
     def _plot_time_per_event(self):
         fig, ax = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 4, 3), sharey=True)
@@ -464,9 +464,9 @@ class Simulation:
         fig9.suptitle('Computing cost of each coupling event')
         width = 0.3
         cm = plt.get_cmap("tab20c")
-        cout = cm(np.arange(self.number_coupled_components) * 4)
+        color_map = cm(np.arange(self.number_coupled_components) * 4)
         list_component_cpl_cost = [component.percentual_cpl_cost for component in self.coupled_components]
-        pie, _ = ax9.pie(list_component_cpl_cost, radius=1, colors=cout, labels=self.coupled_component_names)
+        pie, _ = ax9.pie(list_component_cpl_cost, radius=1, colors=color_map, labels=self.coupled_component_names)
         plt.setp(pie, width=width, edgecolor='white')
         values = list()
         labels = []
@@ -475,20 +475,20 @@ class Simulation:
             labels.extend([component.name + " waiting", component.name + " interpo", component.name + " sending"])
         a = list(np.arange(4 * self.number_coupled_components))
         b = list(np.arange(4 * self.number_coupled_components, step=4))
-        cin = cm(list(set(a) - set(b)))
+        color_map = cm(list(set(a) - set(b)))
         plt.legend()
-        pie2, _ = ax9.pie(values, radius=1 - width, labeldistance=0.7, colors=cin, labels=labels)
+        pie2, _ = ax9.pie(values, radius=1 - width, labeldistance=0.7, colors=color_map, labels=labels)
         plt.setp(pie2, width=width, edgecolor='white')
         plt.legend()
 
         fig9.tight_layout()
-        fig_name = os.path.join(self.config.plots_path, 'core-hours_cpl_event.png')
+        fig_name = os.path.join(self.config.plots_path, 'core-hours_cpl_event.eps')
         fig9.savefig(fig_name)
 
     def _plot_timeline(self):
         print("\nPlotting timeline...")
         # Create a colormap for different actions
-        colors = {
+        color_map = {
             'GET': 'C1',
             'time_gap': 'C2',
             'MAP': 'C3',
@@ -522,7 +522,7 @@ class Simulation:
                 timer_duration_values = p_df['duration'].values
                 timer_duration_tuples = list(zip(timer_strt_values, timer_duration_values))
                 # Create the mapping between the actions and the colors
-                timer_color_map = [colors[action] for action in p_df['action'].values]
+                timer_color_map = [color_map[action] for action in p_df['action'].values]
                 position_nproc = 1 + acc_nproc * 10
                 print("position barh: ", position_nproc)
                 ax.broken_barh(timer_duration_tuples, (position_nproc, 8),
@@ -531,16 +531,14 @@ class Simulation:
                 # Increment the counter of processes
                 acc_nproc += 1
 
-
-        positioning = [5 + 10 * n for n in range(self.total_nprocs)]
-        print("positioning: ", positioning)
-        ax.set_yticks(positioning, labels=[f'{n}' for n in range(self.total_nprocs)])
+        y_ticks_positioning = [5 + 10 * n for n in range(self.total_nprocs)]
+        print("positioning: ", y_ticks_positioning)
+        ax.set_yticks(y_ticks_positioning, labels=[f'{n}' for n in range(self.total_nprocs)])
 
         # Set labels and title
         ax.set_ylim(0, 10 * self.total_nprocs)
         ax.set_xlim(0, self.coupled_execution_time)
         ax.set_xlabel('seconds since start')
-        # Set title with name of the component + "timeline plot"
         ax.set_title('Timeline plot')
 
         ax.grid(True)

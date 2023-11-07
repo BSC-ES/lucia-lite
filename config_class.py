@@ -5,13 +5,13 @@ import sys
 
 # Class to hold the configuration of the script
 class LuciaConfig:
-    def __init__(self, data_path, results_path, plots_path, args):
+    def __init__(self, args):
         self.lucia_version = None
         self.number_of_components = 0
         # Paths
-        self.data_path = data_path
-        self.results_path = results_path
-        self.plots_path = plots_path
+        self.data_path = os.path.normpath(args.data_path)
+        self.results_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_results")))
+        self.plots_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_plots")))
         # Arguments
         self.method = args.method
         self.ignore_init_ts = args.ignore_init_ts
@@ -22,7 +22,7 @@ class LuciaConfig:
     # Check if the data_path is correct by checking lucia.??.000000 or timeline_*.nc files Return an error if no data
     # is found. If data is found, return the version of lucia used and the number of components
     def check_data_path_get_lucia_version(self):
-        # Check if data_path exists
+        # Check if data_path exists. If not, rise an error, show current path and exit
         if not os.path.exists(self.data_path):
             sys.exit("\nERROR: data_path does not exist. Check the path and try again.")
 

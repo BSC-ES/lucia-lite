@@ -5,27 +5,15 @@ import time
 import sys
 from config_class import LuciaConfig
 from simulation_class import Simulation
-
-#mpl.use('Agg')
+# mpl.use('Agg')
 
 
 def main():
-    # Set path to data and folders to save the results of Lucia-lite
-    data_path = '/home/spalomas/Downloads/etienne_ece_cc_lucia'
-    data_path = './data_spoc_example'
-    results_path = './lucia_lite_results'
-    plots_path = './lucia_lite_plots'
-
-    # Ensure paths are absolute and normalize them
-    data_path = os.path.abspath(os.path.normpath(data_path))
-    results_path = os.path.abspath(os.path.normpath(results_path))
-    plots_path = os.path.abspath(os.path.normpath(plots_path))
-
     # Get arguments
     args = parse_args()
 
     # Create config object
-    config = LuciaConfig(data_path, results_path, plots_path, args)
+    config = LuciaConfig(args)
     # Check that data_path is correct and set lucia_version and number_of_components
     config.check_data_path_get_lucia_version()
     # Create directories where outputs will be stored. Skip if they already exist
@@ -64,14 +52,15 @@ def main():
 def parse_args():
     parser = argparse.ArgumentParser(description="Lucia-lite: A tool developed at BSC to analyze the performance of "
                                                  "coupled EC-Earth experiments")
+    parser.add_argument('--data_path', type=str, default=os.getcwd(),
+                        help='full path to the directory where the data is stored')
     parser.add_argument('method', type=str, help='method used (average or minmax)')
     parser.add_argument('ignore_init_ts', type=int,
-                        help='number of coupling steps to ignore at the beginning of the '
-                             'simulation')
-    parser.add_argument('ignore_end_ts', type=int, help='number of coupling steps to ignore at the end of the '
-                                                        'simulation')
-    parser.add_argument('num_ts_print', type=int, help='number of coupling steps to print individually (it is '
-                                                       'recommended to use values between 32 and 128')
+                        help='number of coupling steps to ignore at the beginning of the simulation')
+    parser.add_argument('ignore_end_ts', type=int,
+                        help='number of coupling steps to ignore at the end of the simulation')
+    parser.add_argument('num_ts_print', type=int,
+                        help='number of coupling steps to print individually (normally between 32 and 128')
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
     # Maping of the binary names in EC-Earth (runoff mapper -> RNFMAP, AMIP forcing -> AMIPFORC,
     # XIOS -> xios.x, NEMO -> oceanx, IFS -> ATMIFS, LPJG -> lpjg, TM5 -> ctm5mp)
