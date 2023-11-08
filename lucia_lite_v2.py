@@ -64,7 +64,7 @@ def parse_args():
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
     # Maping of the binary names in EC-Earth (runoff mapper -> RNFMAP, AMIP forcing -> AMIPFORC,
     # XIOS -> xios.x, NEMO -> oceanx, IFS -> ATMIFS, LPJG -> lpjg, TM5 -> ctm5mp)
-    parser.add_argument('--components_to_ignore', nargs='+', default=[],
+    parser.add_argument('--components_to_ignore', nargs='*', default=[],
                         help='List of components to ignore for the analysis (e.g., "AMIPFORC" "RNFMAP" "ctm5mp" '
                              '"lpjg" "oceanx" "xios.x" "ATMIFS")')
 
