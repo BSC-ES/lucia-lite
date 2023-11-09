@@ -284,7 +284,7 @@ class Simulation:
                      'exec_time': component.execution_time, 'waiting_time': component.waiting_time,
                      'interpo_time': component.interpo_time, 'sending_time': component.sending_time,
                      'SYPD': component.sypd, 'CHSY': component.sypd, 'cpl_cost': component.percentual_cpl_cost}
-            l_frames.append(pd.DataFrame(frame))
+            l_frames.append(pd.DataFrame([frame]))
 
         # Add coupled data
         frame = {'component_name': "Coupled", 'nproc': self.total_nprocs, 'number_ts': self.number_cpl_ts,
@@ -294,12 +294,12 @@ class Simulation:
                  'sending_time': sum(component.sending_time for component in self.coupled_components),
                  'SYPD': self.sypd, 'CHSY': self.chsy, 'cpl_cost': (self.coupling_cost * 100)}
 
-        l_frames.append(pd.DataFrame(frame))
+        l_frames.append(pd.DataFrame([frame]))
         table_df = pd.concat(l_frames, axis=0, ignore_index=False)
         table_df[['nproc', 'number_ts']] = table_df[['nproc', 'number_ts']].astype(int)
         table_out = os.path.join(self.config.results_path, "table.csv")
         table_out = open(table_out, mode='w')
-        table_df.to_csv(table_out, float_format='%.3f')
+        table_df.to_csv(table_out, float_format='%.3f', index=False)
         table_out.close()
 
         print("\nCoupled SYPD: %.3f" % self.sypd)
