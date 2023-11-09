@@ -280,22 +280,21 @@ class Simulation:
         # Table of results
         l_frames = []
         for component in self.coupled_components:
-            frame = {'nproc': component.nproc, 'number_ts': component.number_cpl_ts,
-                     'exec_time': component.execution_time,
-                     'waiting_time': component.waiting_time, 'interpo_time': component.interpo_time,
-                     'sending_time': component.sending_time, 'SYPD': component.sypd, 'CHSY': component.sypd,
-                     'cpl_cost': component.percentual_cpl_cost}
-            tmp_df = pd.DataFrame(frame, index=[component.name])
-            l_frames.append(tmp_df)
+            frame = {'component_name': component.name, 'nproc': component.nproc, 'number_ts': component.number_cpl_ts,
+                     'exec_time': component.execution_time, 'waiting_time': component.waiting_time,
+                     'interpo_time': component.interpo_time, 'sending_time': component.sending_time,
+                     'SYPD': component.sypd, 'CHSY': component.sypd, 'cpl_cost': component.percentual_cpl_cost}
+            l_frames.append(pd.DataFrame(frame))
 
         # Add coupled data
-        frame = {'nproc': self.total_nprocs, 'number_ts': self.number_cpl_ts, 'exec_time': self.coupled_execution_time,
+        frame = {'component_name': "Coupled", 'nproc': self.total_nprocs, 'number_ts': self.number_cpl_ts,
+                 'exec_time': self.coupled_execution_time,
                  'waiting_time': sum(component.waiting_time for component in self.coupled_components),
                  'interpo_time': sum(component.interpo_time for component in self.coupled_components),
                  'sending_time': sum(component.sending_time for component in self.coupled_components),
                  'SYPD': self.sypd, 'CHSY': self.chsy, 'cpl_cost': (self.coupling_cost * 100)}
 
-        l_frames.append(pd.DataFrame(frame, index=["Coupled"]))
+        l_frames.append(pd.DataFrame(frame))
         table_df = pd.concat(l_frames, axis=0, ignore_index=False)
         table_df[['nproc', 'number_ts']] = table_df[['nproc', 'number_ts']].astype(int)
         table_out = os.path.join(self.config.results_path, "table.csv")
