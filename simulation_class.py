@@ -283,7 +283,7 @@ class Simulation:
             frame = {'component_name': component.name, 'nproc': component.nproc, 'number_ts': component.number_cpl_ts,
                      'exec_time': component.execution_time, 'waiting_time': component.waiting_time,
                      'interpo_time': component.interpo_time, 'sending_time': component.sending_time,
-                     'SYPD': component.sypd, 'CHSY': component.sypd, 'cpl_cost': component.percentual_cpl_cost}
+                     'sypd': component.sypd, 'chsy': component.sypd, 'cpl_cost': component.percentual_cpl_cost}
             l_frames.append(pd.DataFrame([frame]))
 
         # Add coupled data
@@ -292,7 +292,7 @@ class Simulation:
                  'waiting_time': sum(component.waiting_time for component in self.coupled_components),
                  'interpo_time': sum(component.interpo_time for component in self.coupled_components),
                  'sending_time': sum(component.sending_time for component in self.coupled_components),
-                 'SYPD': self.sypd, 'CHSY': self.chsy, 'cpl_cost': (self.coupling_cost * 100)}
+                 'sypd': self.sypd, 'chsy': self.chsy, 'cpl_cost': (self.coupling_cost * 100)}
 
         l_frames.append(pd.DataFrame([frame]))
         table_df = pd.concat(l_frames, axis=0, ignore_index=False)
@@ -392,8 +392,8 @@ class Simulation:
         fig5, ax5 = plt.subplots(figsize=(self.number_coupled_components * 1.5, 3))
         list_component_chsy = [component.chsy for component in self.coupled_components]
         ax5.bar(self.coupled_component_names, list_component_chsy, width=0.5, color='g')
-        ax5.set_ylabel("CHPSY")
-        ax5.set_title("CHPSY per component")
+        ax5.set_ylabel("CHSY")
+        ax5.set_title("CHSY per component")
         fig_name = os.path.join(self.config.plots_path, 'CHSY.png')
         fig5.savefig(fig_name, bbox_inches='tight')
 
