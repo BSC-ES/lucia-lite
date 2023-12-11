@@ -436,13 +436,13 @@ class Simulation:
 
             # Plot component timesteps
             data_to_print.plot(ax=ax7[count], kind='bar', x='Time', y='Component',
-                               legend=False, color=["C0"], title=component)
+                               legend=False, color=["C0"], title=component.name)
             ax7[count].set_ylabel("time (s)")
             ax7[count].set_xlabel("cpl step")
 
             # Plot coupling timesteps
             data_to_print.plot.bar(ax=ax8[count], x='Time', stacked=True, legend=False,
-                                   color=['C0', 'C1', 'C2', 'C8'], title=component)
+                                   color=['C0', 'C1', 'C2', 'C8'], title=component.name)
             ax8[count].set_ylabel("time (s)")
             ax8[count].set_xlabel("timestep")
 
@@ -488,59 +488,111 @@ class Simulation:
         print("\nPlotting timeline...")
         # Create a colormap for different actions
         color_map = {
+            'calculation': 'C0',
             'GET': 'C1',
-            'time_gap': 'C2',
             'MAP': 'C3',
             'PUT': 'C4'
         }
 
         # Initialize the plot
-        fig, ax = plt.subplots(figsize=(20, 9))
-        box_x = 0
-        box_y = 0
+        fig, ax1 = plt.subplots(figsize=(20, 9))
+        # Initialize the vertical offset
+        y_offset = 0
+        # Accumulator of processes
         acc_nproc = 0
+        # Minimum strt_time of all components. Initialize with infinity
+        plot_strt_time = -math.inf
+        plot_stop_time = math.inf
+        # Height used for each line
+        barh_height = 10
+        barh_margin = 0
+        space_between_yticks = barh_height + barh_margin
+        # Control the position of the component name
+        y2_ticks_positioning = []
         for component_number, component in enumerate(self.coupled_components):
             df = component.data[['process_id', 'tsid', 'action', 'timer_strt', 'timer_stop']].copy()
-            time_gap_rows = pd.DataFrame(columns=df.columns)
-            time_gap_rows['process_id'] = df['process_id']
-            time_gap_rows['tsid'] = df['tsid']
-            time_gap_rows['action'] = 'time_gap'
-            time_gap_rows['timer_strt'] = df['timer_stop']
-            time_gap_rows['timer_stop'] = df['timer_strt'].shift(-1)
-
-            result_df = pd.concat([df, time_gap_rows]).sort_index().reset_index(drop=True)
-            result_df.dropna(inplace=True)
-            result_df['duration'] = result_df['timer_stop'] - result_df['timer_strt']
-            for it, proc in enumerate(result_df['process_id'].unique()):
-                # Get a dataframe of a single process_id
-                p_df = result_df[result_df['process_id'] == proc][0:100]
-
-                # Plot a single horizontal bar for each process_id
+            df = df[df['action'].isin(['GET', 'PUT', 'MAP', 'calculation'])]
+            # TODO: Use only timesteps that are going to be studied
+            df = df[df['tsid'].isin(self.ts_ids_to_study)]
+            # Update the plot start and stop time
+            plot_strt_time = max(plot_strt_time, df.timer_strt.min())
+            plot_stop_time = min(plot_stop_time, df.timer_stop.max())
+            # Define the calculation as the time between any consecutive coupling event
+            calculation_rows = pd.DataFrame(columns=df.columns)
+            calculation_rows['process_id'] = df['process_id']
+            calculation_rows['tsid'] = df['tsid']
+            calculation_rows['action'] = 'calculation'
+            calculation_rows['timer_strt'] = df['timer_stop']
+            calculation_rows['timer_stop'] = df['timer_strt'].shift(-1)
+            # Append the calculation rows to the dataframe
+            df = pd.concat([df, calculation_rows]).sort_index().reset_index(drop=True)
+            df.dropna(inplace=True)  # Drop the last row, which is NaN due to the shift(-1)
+            df['duration'] = df['timer_stop'] - df['timer_strt']
+            for it, proc in enumerate(df['process_id'].unique()):
+                # Get the data for each process_id
+                p_df = df[df['process_id'] == proc].iloc[:-1]
                 # Create a list of tuples containing 'timer_strt' and 'duration'
-                timer_strt_values = p_df['timer_strt'].values
-                timer_duration_values = p_df['duration'].values
-                timer_duration_tuples = list(zip(timer_strt_values, timer_duration_values))
+                timer_duration_tuples = list(zip(p_df['timer_strt'].values, p_df['duration'].values))
                 # Create the mapping between the actions and the colors
                 timer_color_map = [color_map[action] for action in p_df['action'].values]
-                position_nproc = 1 + acc_nproc * 10
-                print("position barh: ", position_nproc)
-                ax.broken_barh(timer_duration_tuples, (position_nproc, 8),
-                               facecolors=timer_color_map)
+                # Calculate the position of the horizontal bar
+                y_position_barh = acc_nproc * space_between_yticks
+                # Plot a single horizontal bar for each process_id
+                ax1.broken_barh(timer_duration_tuples, (y_position_barh, barh_height), facecolors=timer_color_map)
+                # Get the minimum time of each timestep id
+                tsid_min_time = p_df.groupby('tsid')['timer_strt'].min()
+                # Plot a vertical line for each timestep id
+                if proc == 0:
+                    for tsid, strt_time in tsid_min_time.items():
+                        ax1.vlines(strt_time, y_position_barh, y_position_barh + component.nproc * barh_height, colors='k', linestyles='dashed')
+                        # Plot the timestep id
+                        if tsid != tsid_min_time.index[0]:
+                            ax1.text(strt_time, y_position_barh, tsid, fontsize=8)
 
                 # Increment the counter of processes
                 acc_nproc += 1
 
-        y_ticks_positioning = [5 + 10 * n for n in range(self.total_nprocs)]
-        print("positioning: ", y_ticks_positioning)
-        ax.set_yticks(y_ticks_positioning, labels=[f'{n}' for n in range(self.total_nprocs)])
+                print("y_position_barh: %d" % y_position_barh)
+
+            # Calculate position of the component name
+            if component.nproc > 1:
+                y2_ticks_positioning.append(y_offset + component.nproc/2 * space_between_yticks)
+            else:
+                y2_ticks_positioning.append(y_offset + space_between_yticks/2)
+
+            # Calculate position of the new box as the upper position of the last process of this component
+            y_offset += component.nproc * space_between_yticks
+            # Draw an horizontal line at y_offset
+            ax1.hlines(y_offset, plot_strt_time, plot_stop_time, colors='k', linestyles='-')
+
+            print("y_offset: %d" % y_offset)
+
+        # Set the yticks for ax1
+        num_labels = 20
+        label_step = max(1, self.total_nprocs // num_labels)  # Ensure label_step is at least 1
+        label_step = max(1, 5 * round(label_step / 5))  # Round to the nearest multiple of 5
+        y_ticks_positioning = [space_between_yticks / 2 + space_between_yticks * n for n in
+                               range(0, self.total_nprocs, label_step)]
+        ax1.set_yticks(y_ticks_positioning, labels=[f'{n}' for n in range(0, self.total_nprocs, label_step)])
+
+        # Set the yticks for ax2
+        ax2 = ax1.twinx()
+        ax2.set_yticks(y2_ticks_positioning, labels=[c.name for c in self.coupled_components])
 
         # Set labels and title
-        ax.set_ylim(0, 10 * self.total_nprocs)
-        ax.set_xlim(0, self.coupled_execution_time)
-        ax.set_xlabel('seconds since start')
-        ax.set_title('Timeline plot')
+        ax1.set_ylim(0, space_between_yticks * self.total_nprocs)
+        ax1.set_xlim(plot_strt_time, plot_stop_time)
+        ax2.set_ylim(0, space_between_yticks * self.total_nprocs)
+        ax1.set_ylabel('process_id')
+        ax1.set_xlabel('time (s)')
+        ax1.set_title('Timeline plot')
 
-        ax.grid(True)
+        # Show the legend
+        legend_labels = [plt.Rectangle((plot_strt_time, 0), 1, 1, fc=color_map[action]) for action in color_map]
+        legend_texts = list(color_map.keys())
+        ax1.legend(legend_labels, legend_texts, bbox_to_anchor=(1, 1.05), loc='upper right', borderaxespad=0,
+                   fontsize=10, ncol=4)
+        plt.savefig(os.path.join(self.config.plots_path, 'timeline.eps'), bbox_inches='tight')
         plt.show()
 
         print('Bye')

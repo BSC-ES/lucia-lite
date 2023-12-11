@@ -171,12 +171,15 @@ class Component:
             if self.component_number == d.component_id:
                 component_found = True
                 self.name = name
-                # Print the component name and id
-                print("Component %s has id %s" % (self.name, self.id))
                 self.data = d.to_dataframe()
                 self.data['process_id'] = self.data.index.get_level_values(0)
-                self.number_ts = len(self.data.tsid.unique())
-                self.ts_ids = np.sort(self.data.tsid.unique())
+                if 'tsid' in self.data.columns:
+                    self.number_ts = len(self.data.tsid.unique())
+                    self.ts_ids = np.sort(self.data.tsid.unique())
+                else:
+                    print("WARNING: Could not read the number of coupling steps for component %s. " % self.name)
+                    self.number_ts = 0
+                    self.ts_ids = []
                 self.nproc = d.dims['ny']
                 # Get fields information
                 flag_values = [int(value) for value in d.kind.attrs['flag_values'].split(', ')]
@@ -201,7 +204,10 @@ class Component:
         self.fields = master_data[['action', 'field_id', 'destination_component']].drop_duplicates()
         self.fields = self.fields[self.fields.action.isin(['PUT', 'GET', 'MAP'])]
         self.fields['fields'] = np.nan
-        print("Component %s has %d fields" % (self.name, len(self.fields)))
+
+        # Print some info
+        print("Component %s has id %s, %d fields, %d coupling steps, and %d processes" %
+              (self.name, self.id, len(self.fields), self.number_ts, self.nproc))
 
         # Use the master_data to get the component base-time
         self.base_time = master_data.loc[0]['timer_strt']
