@@ -318,7 +318,7 @@ class Simulation:
             self._plot_timesteps()
         # Pie plot with computing cost of each coupling event
         self._plot_pie()
-        self._plot_timeline()
+        # self._plot_timeline()
 
     def _plot_time_per_event(self):
         fig, ax = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 4, 3), sharey=True)
@@ -551,8 +551,7 @@ class Simulation:
 
                 # Increment the counter of processes
                 acc_nproc += 1
-
-                print("y_position_barh: %d" % y_position_barh)
+                # print("y_position_barh: %d" % y_position_barh)
 
             # Calculate position of the component name
             if component.nproc > 1:
