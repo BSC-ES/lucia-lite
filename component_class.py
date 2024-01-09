@@ -172,7 +172,8 @@ class Component:
                 component_found = True
                 self.name = name
                 self.data = d.to_dataframe()
-                self.data['process_id'] = self.data.index.get_level_values(0)
+                self.data['process_id'] = self.data.index.get_level_values(1)
+                self.data.reset_index(inplace=True)
                 if 'tsid' in self.data.columns:
                     self.number_ts = len(self.data.tsid.unique())
                     self.ts_ids = np.sort(self.data.tsid.unique())
@@ -200,7 +201,7 @@ class Component:
 
         # Create the fields dataframe (only based on the master file)
 
-        master_data = self.data.loc[0]
+        master_data = self.data[self.data["process_id"] == 0]
         self.fields = master_data[['action', 'field_id', 'destination_component']].drop_duplicates()
         self.fields = self.fields[self.fields.action.isin(['PUT', 'GET', 'MAP'])]
         self.fields['fields'] = np.nan
