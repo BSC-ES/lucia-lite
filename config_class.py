@@ -10,8 +10,8 @@ class LuciaConfig:
         self.number_of_components = 0
         # Paths
         self.data_path = os.path.normpath(args.data_path)
-        self.results_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_results")))
-        self.plots_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_plots")))
+        self.results_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_lite_results")))
+        self.plots_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_lite_plots")))
         # Arguments
         self.method = args.method
         self.ignore_init_ts = args.ignore_init_ts
