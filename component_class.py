@@ -172,7 +172,8 @@ class Component:
                 component_found = True
                 self.name = name
                 self.data = d.to_dataframe()
-                self.data['process_id'] = self.data.index.get_level_values(1)
+                self.nproc = d.dims['ny']
+                self.data['process_id'] = self.data.index.get_level_values('ny')
                 self.data.reset_index(inplace=True)
                 if 'tsid' in self.data.columns:
                     self.number_ts = len(self.data.tsid.unique())
@@ -181,7 +182,6 @@ class Component:
                     print("WARNING: Could not read the number of coupling steps for component %s. " % self.name)
                     self.number_ts = 0
                     self.ts_ids = []
-                self.nproc = d.dims['ny']
                 # Get fields information
                 flag_values = [int(value) for value in d.kind.attrs['flag_values'].split(', ')]
                 flag_meanings = d.kind.attrs['flag_meanings'].split(' ')
