@@ -124,11 +124,8 @@ class Component:
             # In case only the master process communicates with Oasis
             if not data_df.empty:
                 # Merge before and after events into the same row
-                data_df = data_df.pivot(index=['tsid', 'field_id', 'action'], columns='order', values='time').reset_index()
-                # Swap columns before and after
-                data_df[['Before', 'After']] = data_df[['After', 'Before']]
-                data_df.rename(columns={'Before': 'After', 'After': 'Before'}, inplace=True)
-                # data_df.columns.name = None
+                data_df = data_df.pivot_table(index=['tsid', 'field_id', 'action'], columns='order', values='time').reset_index()
+
                 # Rename columns to use the timer_strt and timer_stop naming
                 data_df.rename(columns={'Before': 'timer_strt', 'After': 'timer_stop'}, inplace=True)
 
