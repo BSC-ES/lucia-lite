@@ -283,7 +283,7 @@ class Simulation:
             frame = {'component_name': component.name, 'nproc': component.nproc, 'number_ts': component.number_cpl_ts,
                      'exec_time': component.execution_time, 'waiting_time': component.waiting_time,
                      'interpo_time': component.interpo_time, 'sending_time': component.sending_time,
-                     'sypd': component.sypd, 'chsy': component.sypd, 'cpl_cost': component.percentual_cpl_cost}
+                     'sypd': component.sypd, 'chsy': component.chsy, 'cpl_cost': component.percentual_cpl_cost}
             l_frames.append(pd.DataFrame([frame]))
 
         # Add coupled data
