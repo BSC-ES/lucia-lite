@@ -10,7 +10,7 @@ import xarray as xr
 def read_csv(full_name):
     return pd.read_csv(full_name,
                        names=["balance", "tsid", "field_id", "order", "action", "time"],
-                       delim_whitespace=True,
+                       sep='\s+',
                        dtype={'tsid': str, 'field_id': str, 'order': str, 'action': str, 'time': float}).iloc[:, 1:]
 
 
@@ -133,7 +133,7 @@ class Component:
                 data_df = data_df.sort_values(by='timer_strt').reset_index(drop=True)
 
                 # Substitute the action column with the kind column
-                data_df['action'].replace({'MPI_put': 'PUT', 'MPI_get': 'GET', 'interpo': 'MAP'}, inplace=True)
+                data_df['action'] = data_df['action'].replace({'MPI_put': 'PUT', 'MPI_get': 'GET', 'interpo': 'MAP'})
 
                 # Add the process_id column
                 data_df['process_id'] = process_id
@@ -150,7 +150,7 @@ class Component:
 
         # Format the fields dataframe
         # Rename kind column values SN to PUT, RC to GET
-        self.fields.kind.replace({'SN': 'PUT', 'RC': 'GET'}, inplace=True)
+        self.fields.kind = self.fields.kind.replace({'SN': 'PUT', 'RC': 'GET'})
 
     def read_from_netcdf(self):
         # Get the names of the components used by exploring the number of files that start with "timeline_" in the
