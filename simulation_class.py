@@ -302,9 +302,22 @@ class Simulation:
         table_df.to_csv(table_out, float_format='%.3f', index=False)
         table_out.close()
 
-        print("\nCoupled SYPD: %.3f" % self.sypd)
+        # Raw output
+        print("--------------------------------------------")
+        for component in self.coupled_components:
+            print("Results for %s:" % component.name)
+            print("Number of processes: %d" % component.nproc)
+            print("Number of coupling steps: %d" % component.number_cpl_ts)
+            print("%s SYPD: %.3f" % (component.name, component.sypd))
+            print("%s CHSY: %.3f" % (component.name, component.chsy))
+            print("%s coupling cost: %.3f%%" % (component.name, component.percentual_cpl_cost))
+            print("--------------------------------------------")
+
+        print("Coupled results:")
+        print("Coupled SYPD: %.3f" % self.sypd)
         print("Coupled CHSY: %.3f" % self.chsy)
         print("Coupling cost: %.3f%%" % (self.coupling_cost * 100))
+        print("Coupled execution time (s): %.3f" % self.coupled_execution_time)
 
     def show_plots(self):
         print("\nPlotting results...")

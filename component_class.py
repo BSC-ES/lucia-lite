@@ -52,7 +52,6 @@ class Component:
         self.ts_ids = None
         self.number_cpl_ts = None
         self.ts_ids_to_study = None
-        self.base_time = None
 
         # Performance metrics
         self.sypd = None
@@ -197,7 +196,6 @@ class Component:
             raise ValueError("Component with id {} not found.".format(self.component_number))
 
         # Create the fields dataframe (only based on the master file)
-
         master_data = self.data[self.data["process_id"] == 0]
         self.fields = master_data[['action', 'field_id', 'destination_component']].drop_duplicates()
         self.fields = self.fields[self.fields.action.isin(['PUT', 'GET', 'MAP'])]
@@ -207,11 +205,11 @@ class Component:
         print("Component %s has id %s, %d fields, %d coupling steps, and %d processes" %
               (self.name, self.id, len(self.fields), self.number_ts, self.nproc))
 
-        # Use the master_data to get the component base-time
-        self.base_time = master_data.loc[0]['timer_strt']
-        self.data['timer_strt'] = self.data['timer_strt'] - self.base_time
-        self.data['timer_stop'] = self.data['timer_stop'] - self.base_time
-
+        # Use the first event for each process_id as their base time
+        # Then subtract the base time from all events
+        base_timers = self.data.groupby('process_id')['timer_strt'].min()
+        self.data['timer_strt'] = self.data['timer_strt'] - self.data['process_id'].map(base_timers)
+        self.data['timer_stop'] = self.data['timer_stop'] - self.data['process_id'].map(base_timers)
 
     # Ignore irregular ts from the initialization and finalization of the execution
     def delete_init_end_ts(self, first_ts_id, last_ts_id):
