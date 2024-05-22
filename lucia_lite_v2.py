@@ -5,7 +5,7 @@ import time
 import sys
 from config_class import LuciaConfig
 from simulation_class import Simulation
-# mpl.use('Agg')
+mpl.use('Agg')
 
 
 def main():
