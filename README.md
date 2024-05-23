@@ -16,11 +16,30 @@ Requeriments:
 1. Go to the directory where the lucia_logs are located (`runtime/log/${leg}/`).
 2. Clone the repository
 3. Switch to the `lucia_for_ece3` branch
-2. Load the required Python environment
-2. Run the script. You can call the script for extra help if needed:
+4. Load the required Python environment
+5. Run the script. You can call the script for extra help if needed:
 
 ```sh 
 python lucia_lite_v2.py -h
+usage: lucia_lite_v2.py [-h] [--data_path DATA_PATH]
+                        [--components_to_ignore [COMPONENTS_TO_IGNORE ...]]
+                        method ignore_init_ts ignore_end_ts num_ts_print
+
+Lucia-lite: A tool developed at BSC to analyze the performance of coupled EC-Earth experiments
+
+positional arguments:
+  method                method used (average or minmax)
+  ignore_init_ts        number of coupling steps to ignore at the beginning of the simulation
+  ignore_end_ts         number of coupling steps to ignore at the end of the simulation
+  num_ts_print          number of coupling steps to print individually (normally between 32 and 128
+
+optional arguments:
+  -h, --help            show this help message and exit
+  --data_path DATA_PATH
+                        full path to the directory where the data is stored
+  --components_to_ignore [COMPONENTS_TO_IGNORE ...]
+                        List of components to ignore for the analysis (e.g., "AMIPFORC" "RNFMAP"
+                        "ctm5mp" "lpjg" "oceanx" "xios.x" "ATMIFS")
 ```
 
 Example:
