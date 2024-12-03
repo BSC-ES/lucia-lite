@@ -37,8 +37,6 @@ def autolabelf(rects, ax):
 
 class Simulation:
     def __init__(self, config, args):
-        print(np.__file__)
-        print(np.__version__)
         self.config = config
         self.args = args
         self.standalone_components = []
@@ -196,6 +194,7 @@ class Simulation:
 
     def get_component_dependencies(self):
         # (self.coupled_component_names, field_frames, final_field_results, all_component_dependencies, total_dependencies)
+        self.dependency_metrics = {}
         for component in self.coupled_components:
             other_components = [x for x in self.coupled_components if x.name not in component.name]
             frames = []
@@ -206,7 +205,24 @@ class Simulation:
                 frame = {'sending': df.sending.sum(), 'interpolation': df.interpolation.sum(), 'waiting': df.waiting.sum()}
                 df2 = pd.DataFrame(frame, index=[to_component])
                 frames.append(df2)
-            component.component_dependencies = pd.concat(frames)
+            component_dependencies = pd.concat(frames)
+            print(f"\nDEBUG component_dependencies")
+            print(f"\tname {component.name}")
+            print(f"\tFINAL component {component_dependencies.to_string()}")
+            print(f"\tcomponent_dependencies.sending {component_dependencies['sending'].tolist()}")
+            print(f"\ttype component_dependencies.sending {type(component_dependencies['sending'])}")
+            print(f"\tcomponent_dependencies.interpolation {component_dependencies['interpolation'].tolist()}")
+            print(f"\ttype component_dependencies.interpolation {type(component_dependencies['interpolation'])}")
+            print(f"\tcomponent_dependencies.waiting {component_dependencies['waiting'].tolist()}")
+            print(f"\ttype component_dependencies.waiting {type(component_dependencies['waiting'])}")
+
+            # Access and print each float value independently
+            self.dependency_metrics[component.name] = {}
+            for index, row in component_dependencies.iterrows():
+                self.dependency_metrics[component.name][index.name] = {}
+                for column in component_dependencies.columns:
+                    self.dependency_metrics[component.name][index.name][column] = row[column]
+
 
     def write_results(self):
         print("\nWriting results...")
@@ -328,7 +344,7 @@ class Simulation:
     def show_plots(self):
         print("\nPlotting results...")
         self._plot_time_per_event()
-        self._plot_dependencies()
+        self.__plot_dependencies()
         self._plot_stacked_events()
         self._plot_sypd()
         self._plot_chsy()
@@ -355,22 +371,56 @@ class Simulation:
         fig_name = os.path.join(self.config.plots_path, 'time_per_event.png')
         fig.savefig(fig_name, bbox_inches='tight')
 
-    def _plot_dependencies(self):
-        pass
-        # fig2, ax2 = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 2 + 1, 3),
-        #                         sharey=True)
-        # for count, component in enumerate(self.coupled_components):
-        # Plot component dependencies #TODO
-        #     all_component_dependencies[component].plot.bar(ax=ax2[c], stacked=True, legend=False, title=component,
-        #                                                color=['C8', 'C2', 'C1'])
-        # h, l = ax2[-1].get_legend_handles_labels()
-        # ax2[-1].legend(reversed(h), reversed(l), bbox_to_anchor=(1.02, 0.3),
-        #                loc="lower left", prop={'size': 8}, borderaxespad=0)
-        # ax2[0].set_ylabel("time (s)")
-        # fig2.tight_layout()
-        # fig2.suptitle('Dependencies between components', y=1.05)
-        # fig_name = os.path.join(self.config.plots_path, 'dependencies.png')
-        # fig2.savefig(fig_name, bbox_inches='tight')
+    def __plot_dependencies(self):
+        """
+        Plot dependencies between componen pars.
+        """
+        # print("DEPENDENCY METRICS")
+        # print(self.dependency_metrics)
+        # sys.exit(1)
+
+        # TEST
+        # self.dependency_metrics = {'COMP1': {'COMP2': {'sending': 3.0, 'interpolation': 4.0, 'waiting': 1.0}, 'COMP3': {'sending': 1.0, 'interpolation': 2.0, 'waiting': 1.0}}, 'COMP2': {'COMP1': {'sending': 3.0, 'interpolation': 2.0, 'waiting': 1.0}, 'COMP3': {'sending': 0.0, 'interpolation': 3.0, 'waiting': 0.0}}, 'COMP3': {'COMP1': {'sending': 2.0, 'interpolation': 2.0, 'waiting': 0.0}, 'COMP2': {'sending': 4.0, 'interpolation': 1.0, 'waiting': 1.0}}}
+
+        fig, axes = plt.subplots(1, len(self.dependency_metrics.items()), figsize=(3 * len(self.dependency_metrics.items()), 5), sharey=True)
+
+        # Transform data into a DataFrame for simple plotting
+        df_list = []
+        for comp, dependencies in self.dependency_metrics.items():
+            for dep, metrics in dependencies.items():
+                df_list.append([comp, dep] + list(metrics.values()))
+        df = pd.DataFrame(df_list, columns=['Component', 'Dependency', 'Sending', 'Interpolation', 'Waiting'])
+
+        components = df['Component'].unique()
+        for ax, comp in zip(axes, components):
+            comp_df = df[df['Component'] == comp].set_index('Dependency')
+            comp_df[['Sending', 'Interpolation', 'Waiting']].plot(kind='bar', stacked=True, ax=ax)
+            ax.set_title(comp)
+            ax.set_ylabel('Time (s)')
+
+        # Get the legend from the last plot
+        handles, labels = axes[-1].get_legend_handles_labels()
+
+        # Hide individual legends
+        for ax in axes:
+            ax.get_legend().remove()
+            
+        # Add a single legend for the entire figure
+        fig.legend(
+            handles,
+            labels,
+            loc = 'upper center',
+            bbox_to_anchor = (0.5, -0.05),
+            ncol = len(labels)
+            )
+        fig.suptitle('Dependencies between components', y=1.02)
+        plt.tight_layout()
+
+        fig_name = os.path.join(self.config.plots_path, 'dependencies.png')
+        fig.savefig(
+            fname = fig_name,
+            bbox_inches = 'tight'
+            )
 
     def _plot_stacked_events(self):
         # Stacked plot of all components
