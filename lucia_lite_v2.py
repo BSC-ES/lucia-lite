@@ -38,7 +38,7 @@ def main():
     config.print_args()
 
     # Create Simulation object
-    simulation = Simulation(config)
+    simulation = Simulation(config, args)
 
     # Read the data from the components and standardize it. Do not use components that are in the list
     # components_to_ignore
@@ -66,23 +66,50 @@ def main():
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Lucia-lite: A tool developed at BSC to analyze the performance of "
-                                                 "coupled EC-Earth experiments")
-    parser.add_argument('--data_path', type=str, default=os.getcwd(),
-                        help='full path to the directory where the data is stored')
-    parser.add_argument('method', type=str, help='method used (average or minmax)')
-    parser.add_argument('ignore_init_ts', type=int,
-                        help='number of coupling steps to ignore at the beginning of the simulation')
-    parser.add_argument('ignore_end_ts', type=int,
-                        help='number of coupling steps to ignore at the end of the simulation')
-    parser.add_argument('num_ts_print', type=int,
-                        help='number of coupling steps to print individually (normally between 32 and 128')
+    parser = argparse.ArgumentParser(
+        description = "Lucia-lite: A tool developed at BSC to analyze the performance of coupled EC-Earth experiments"
+        )
+    parser.add_argument(
+        '--data_path',
+        type=str,
+        default=os.getcwd(),
+        help='full path to the directory where the data is stored'
+        )
+    parser.add_argument(
+        'method',
+        type=str,
+        help='method used (average or minmax)'
+        )
+    parser.add_argument(
+        'ignore_init_ts',
+        type=int,
+        help='number of coupling steps to ignore at the beginning of the simulation'
+        )
+    parser.add_argument(
+        'ignore_end_ts',
+        type=int,
+        help='number of coupling steps to ignore at the end of the simulation'
+        )
+    parser.add_argument(
+        'num_ts_print',
+        type=int,
+        help='number of coupling steps to print individually (normally between 32 and 128'
+        )
     # Components that will not be taken into account for the analysis ( should look like: ["AMIPFORC", "RNFMAP"] )
     # Maping of the binary names in EC-Earth (runoff mapper -> RNFMAP, AMIP forcing -> AMIPFORC,
     # XIOS -> xios.x, NEMO -> oceanx, IFS -> ATMIFS, LPJG -> lpjg, TM5 -> ctm5mp)
-    parser.add_argument('--components_to_ignore', nargs='*', default=[],
-                        help='List of components to ignore for the analysis (e.g., "AMIPFORC" "RNFMAP" "ctm5mp" '
-                             '"lpjg" "oceanx" "xios.x" "ATMIFS")')
+    parser.add_argument(
+        '--components_to_ignore',
+        nargs='*',
+        default=[],
+        help='List of components to ignore for the analysis (e.g., "AMIPFORC" "RNFMAP" "ctm5mp" "lpjg" "oceanx" "xios.x" "ATMIFS")'
+        )
+    parser.add_argument(
+        '--toy_model',
+        type=str,
+        default='false',
+        help='Use Toy Model particularities or not'
+        )
 
     # Parse the arguments
     args = parser.parse_args()

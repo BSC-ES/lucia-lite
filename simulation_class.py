@@ -36,8 +36,11 @@ def autolabelf(rects, ax):
 
 
 class Simulation:
-    def __init__(self, config):
+    def __init__(self, config, args):
+        print(np.__file__)
+        print(np.__version__)
         self.config = config
+        self.args = args
         self.standalone_components = []
         self.coupled_components = []
         self.number_coupled_components = None
@@ -61,7 +64,7 @@ class Simulation:
     def read_all_components(self):
         # Read data from each component
         for component_number in range(1, self.config.number_of_components + 1):
-            component = Component(component_number, self.config)
+            component = Component(component_number, self.config, self.args)
             component.read_data()
             is_ignored = component.name in self.config.components_to_ignore
             is_not_coupled = component.fields.empty

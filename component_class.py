@@ -54,8 +54,9 @@ def prepare_dataframe(data_in):
 
 class Component:
 
-    def __init__(self, component_number, config):
+    def __init__(self, component_number, config, args):
         self.config = config
+        self.args = args
         self.component_number = component_number
         self.id = "%02d" % component_number
         self.name = None
@@ -184,7 +185,10 @@ class Component:
                 component_found = True
                 self.name = name
                 self.data = d.to_dataframe()
-                self.nproc = d.dims['ny']
+                if self.args.toy_model.lower() == 'true':
+                    self.nproc = d.dims['toy_nprocs']
+                else:
+                    self.nproc = d.dims['ny']
                 self.data['process_id'] = self.data.index.get_level_values('ny')
                 self.data.reset_index(inplace=True)
                 if 'tsid' in self.data.columns:
