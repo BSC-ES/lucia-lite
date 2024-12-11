@@ -206,15 +206,6 @@ class Simulation:
                 df2 = pd.DataFrame(frame, index=[to_component])
                 frames.append(df2)
             component_dependencies = pd.concat(frames)
-            print(f"\nDEBUG component_dependencies")
-            print(f"\tname {component.name}")
-            print(f"\tFINAL component {component_dependencies.to_string()}")
-            print(f"\tcomponent_dependencies.sending {component_dependencies['sending'].tolist()}")
-            print(f"\ttype component_dependencies.sending {type(component_dependencies['sending'])}")
-            print(f"\tcomponent_dependencies.interpolation {component_dependencies['interpolation'].tolist()}")
-            print(f"\ttype component_dependencies.interpolation {type(component_dependencies['interpolation'])}")
-            print(f"\tcomponent_dependencies.waiting {component_dependencies['waiting'].tolist()}")
-            print(f"\ttype component_dependencies.waiting {type(component_dependencies['waiting'])}")
 
             # Access and print each float value independently
             self.dependency_metrics[component.name] = {}
@@ -222,7 +213,6 @@ class Simulation:
                 self.dependency_metrics[component.name][index.name] = {}
                 for column in component_dependencies.columns:
                     self.dependency_metrics[component.name][index.name][column] = row[column]
-
 
     def write_results(self):
         print("\nWriting results...")
@@ -373,15 +363,8 @@ class Simulation:
 
     def __plot_dependencies(self):
         """
-        Plot dependencies between componen pars.
+        Plot dependencies between componen pairs.
         """
-        # print("DEPENDENCY METRICS")
-        # print(self.dependency_metrics)
-        # sys.exit(1)
-
-        # TEST
-        # self.dependency_metrics = {'COMP1': {'COMP2': {'sending': 3.0, 'interpolation': 4.0, 'waiting': 1.0}, 'COMP3': {'sending': 1.0, 'interpolation': 2.0, 'waiting': 1.0}}, 'COMP2': {'COMP1': {'sending': 3.0, 'interpolation': 2.0, 'waiting': 1.0}, 'COMP3': {'sending': 0.0, 'interpolation': 3.0, 'waiting': 0.0}}, 'COMP3': {'COMP1': {'sending': 2.0, 'interpolation': 2.0, 'waiting': 0.0}, 'COMP2': {'sending': 4.0, 'interpolation': 1.0, 'waiting': 1.0}}}
-
         fig, axes = plt.subplots(1, len(self.dependency_metrics.items()), figsize=(3 * len(self.dependency_metrics.items()), 5), sharey=True)
 
         # Transform data into a DataFrame for simple plotting
