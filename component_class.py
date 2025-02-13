@@ -187,9 +187,10 @@ class Component:
                 self.data = d.to_dataframe()
                 if self.args.toy_model.lower() == 'true':
                     self.nproc = d.dims['toy_nprocs']
+                    self.data['process_id'] = self.data.index.get_level_values('toy_nprocs')
                 else:
                     self.nproc = d.dims['ny']
-                self.data['process_id'] = self.data.index.get_level_values('ny')
+                    self.data['process_id'] = self.data.index.get_level_values('ny')
                 self.data.reset_index(inplace=True)
                 if 'tsid' in self.data.columns:
                     self.number_ts = len(self.data.tsid.unique())
