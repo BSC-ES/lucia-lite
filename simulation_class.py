@@ -58,6 +58,15 @@ class Simulation:
         self.chsy = None
         self.coupling_cost = None
 
+        # Plots
+        self.plots_color_map = {
+            'Component': 'C0',
+            'Interpo': 'C2',
+            'Interpolation': 'C2',
+            'Waiting': 'C1',
+            'Sending': 'C8'
+        }
+
     # Call the read methods for each component. Append the component to the list of components if not ignored
     def read_all_components(self):
         # Read data from each component
@@ -187,9 +196,9 @@ class Simulation:
                      field_total_cpl_time))
 
             # Save results to a DataFrame
-            component.final_field_results = pd.DataFrame(field_data_means, columns=["field_id", "waiting",
-                                                                                    "interpolation", "sending",
-                                                                                    "total"])
+            component.final_field_results = pd.DataFrame(field_data_means, columns=["Field_id", "Waiting",
+                                                                                    "Interpo", "Sending",
+                                                                                    "Total"])
             component.get_info_coupling_steps(self.ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending)
 
     def get_component_dependencies(self):
@@ -199,20 +208,27 @@ class Simulation:
             other_components = [x for x in self.coupled_components if x.name not in component.name]
             frames = []
             for to_component in other_components:
-                fields = component.fields[component.fields.destination_component == to_component]
-                fields_id = fields.field_id
-                df = component.final_field_results[component.final_field_results.field_id.isin(fields_id)]
-                frame = {'sending': df.sending.sum(), 'interpolation': df.interpolation.sum(), 'waiting': df.waiting.sum()}
-                df2 = pd.DataFrame(frame, index=[to_component])
-                frames.append(df2)
-            component_dependencies = pd.concat(frames)
+                fields_id = set(component.fields.field_id) & set(to_component.fields.field_id)
+                if not fields_id:
+                    continue
+                # Get dependency metrics
+                df = component.final_field_results[component.final_field_results.Field_id.isin(fields_id)]
+                frame = {
+                    'Sending': df.Sending.sum(),
+                    'Interpo': df.Interpo.sum(),
+                    'Waiting': df.Waiting.sum(),
+                    'to_component': to_component.name
+                }
+                frames.append(frame)
+            if frames:
+                self.dependency_metrics[component.name] = pd.DataFrame(frames).set_index('to_component')
 
             # Access and print each float value independently
-            self.dependency_metrics[component.name] = {}
-            for index, row in component_dependencies.iterrows():
-                self.dependency_metrics[component.name][index.name] = {}
-                for column in component_dependencies.columns:
-                    self.dependency_metrics[component.name][index.name][column] = row[column]
+            # self.dependency_metrics[component.name] = {}
+            # for index, row in component_dependencies.iterrows():
+            #     self.dependency_metrics[component.name][index.name] = {}
+            #     for column in component_dependencies.columns:
+            #         self.dependency_metrics[component.name][index.name][column] = row[column]
 
     def write_results(self):
         print("\nWriting results...")
@@ -239,24 +255,43 @@ class Simulation:
             component.compute_metrics(self.coupled_execution_time, self.coupled_execution_cost, self.simulation_length)
 
             # Write the component dependencies #TODO
-            # out_file.write("\n\n\nDependencies:\n\n")
-            # other_components = [x for x in self.coupled_component_names if not x in component]
-            # for to_component in other_components:
-            #     waiting = all_component_dependencies[component].loc[to_component, 'Waiting']
-            #     interpo = all_component_dependencies[component].loc[to_component, 'Interpolation']
-            #     sending = all_component_dependencies[component].loc[to_component, "Sending"]
-            #     total_coupling_time_to_component = waiting + interpo + sending
-            #     out_file.write("Component %s has an overhead of %.3f seconds \n"
-            #                    "(%.2f%% of the total execution time) due to coupling with %s\n\n"
-            #                    % (component, total_coupling_time_to_component,
-            #                       (total_coupling_time_to_component / coupled_execution_time) * 100, to_component))
-            #     all_component_dependencies[component].loc[[to_component]].to_csv(out_file, float_format='%.3f', mode='a')
-            #
-            # out_file.close()
+            file_dependencies = os.path.join(self.config.results_path, component.name + "_dependencies.txt")
+            print("Writing dependencies to %s" % file_dependencies)
+            with open(file_dependencies, "w") as out_file_dependencies:
+                out_file_dependencies.write("=" * 105 + f"\nComponent: {component.name} - Dependency Report\n" +
+                                            "=" * 105 + "\n\n")
 
-            out_file.write("\nsum:%.3g,%.3g,%.3g,%.3g" %
-                           (component.waiting_time, component.interpo_time, component.sending_time,
-                            component.total_time_in_cpl))
+                dependencies = self.dependency_metrics.get(component.name, None)
+                if dependencies is None or dependencies.empty:
+                    out_file_dependencies.write("No dependencies recorded for this component.\n")
+                    continue  # Skip to next component if no dependencies
+
+                out_file_dependencies.write(
+                    f"{'Dependent Component':<25}{'Waiting (s)':<15}{'Interpolation (s)':<20}{'Sending (s)':<15}{'Total (s)':<15}{'Percentual (%)'}\n")
+                out_file_dependencies.write("-" * 105 + "\n")
+
+                for to_component, row in dependencies.iterrows():
+                    if to_component not in self.dependency_metrics:
+                        continue  # Skip if no dependencies recorded for this component
+
+                    waiting = row['Waiting']
+                    interpo = row['Interpo']
+                    sending = row['Sending']
+                    total_coupling_time_to_component = waiting + interpo + sending
+                    percentage = (total_coupling_time_to_component / component.total_time_in_cpl) * 100
+
+                    # Print dependencies in a tabular format
+                    out_file_dependencies.write(
+                        f"{to_component:<25}{waiting:<15.3f}{interpo:<20.3f}{sending:<15.3f}{total_coupling_time_to_component:<15.3f}{percentage:.2f}\n")
+
+                out_file_dependencies.write("\n" + "-" * 105 + "\n")
+                out_file_dependencies.write(f"Summary for {component.name}:\n")
+                out_file_dependencies.write(f"   - Total Waiting Time: {component.waiting_time:.3f} s\n")
+                out_file_dependencies.write(f"   - Total Interpolation Time: {component.interpo_time:.3f} s\n")
+                out_file_dependencies.write(f"   - Total Sending Time: {component.sending_time:.3f} s\n")
+                out_file_dependencies.write(f"   - Total Time in Coupling: {component.total_time_in_cpl:.3f} s\n")
+                out_file_dependencies.write("=" * 105 + "\n\n")
+            out_file_dependencies.close()
 
             # Find the coupling cost
             out_summary.write(component.name)
@@ -349,10 +384,11 @@ class Simulation:
         fig, ax = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 4, 3), sharey=True)
         for count, component in enumerate(self.coupled_components):
             # Plot time in each event per component
-            names = ['component', 'interpo', "waiting", "sending"]
+            names = ['Component', 'Interpo', "Waiting", "Sending"]
+            colors = [self.plots_color_map[name] for name in names]
             total_values = [component.execution_time, component.interpo_time, component.waiting_time,
                             component.sending_time]
-            ax[count].bar(names, total_values, width=0.5, color=['C0', 'C2', 'C1', 'C8'])
+            ax[count].bar(names, total_values, width=0.5, color=colors)
             ax[0].set_ylabel('time (s)')
             ax[count].set_title(component.name)
 
@@ -363,55 +399,57 @@ class Simulation:
 
     def __plot_dependencies(self):
         """
-        Plot dependencies between componen pairs.
+        Plot dependencies between component pairs.
         """
-        print("DEV: PLOT DEPENDENCIES")
+        if not self.dependency_metrics:
+            print("No dependency data available.")
+            return
 
-        fig, axes = plt.subplots(1, len(self.dependency_metrics.items()), figsize=(3 * len(self.dependency_metrics.items()), 5), sharey=True)
-
-        print(f"self.dependency_metrics.items(): {self.dependency_metrics.items()}")
-
-        # Transform data into a DataFrame for simple plotting
+        # Transform dependency metrics into a DataFrame
         df_list = []
         for comp, dependencies in self.dependency_metrics.items():
-            for dep, metrics in dependencies.items():
-                print(f"comp: {comp}, dependencies: {dependencies}, dep: {dep}, metrics: {metrics}")
-                df_list.append([comp, dep] + list(metrics.values()))
-                print(f"list(metrics.values()) {list(metrics.values())}")
-        print(f"df_list: {df_list}")
-        df = pd.DataFrame(df_list, columns=['Component', 'Dependency', 'Sending', 'Interpolation', 'Waiting'])
-        print(f"df: {df}")
+            for dep, metrics in dependencies.iterrows():
+                df_list.append([comp, dep, metrics['Sending'], metrics['Interpo'], metrics['Waiting']])
 
+        if not df_list:
+            print("No valid dependency data to plot.")
+            return
+
+        df = pd.DataFrame(df_list, columns=['Component', 'Dependency', 'Sending', 'Interpo', 'Waiting'])
+
+        # Get unique components and determine grid layout for subplots
         components = df['Component'].unique()
+        num_components = len(components)
+        cols = min(3, num_components)  # Max 3 per row for better readability
+        rows = int(np.ceil(num_components / cols))
+
+        fig, axes = plt.subplots(rows, cols, figsize=(4 * cols, 5 * rows), sharey=True)
+        axes = np.array(axes).flatten()  # Flatten in case of a 2D array of subplots
+
         for ax, comp in zip(axes, components):
             comp_df = df[df['Component'] == comp].set_index('Dependency')
-            comp_df[['Sending', 'Interpolation', 'Waiting']].plot(kind='bar', stacked=True, ax=ax)
-            ax.set_title(comp)
-            ax.set_ylabel('Time (s)')
 
-        # Get the legend from the last plot
-        handles, labels = axes[-1].get_legend_handles_labels()
+            if comp_df.empty:
+                ax.set_visible(False)
+                continue
+            names = [col for col in comp_df.columns if col != 'Dependency' and col != 'Component']
+            colors = [self.plots_color_map[name] for name in names]
+            comp_df[names].plot(kind='bar', stacked=True, ax=ax, color=colors)
+            ax.set_title(f"Dependencies of {comp}", fontsize=12)
+            ax.set_xlabel("Dependent Component", fontsize=10)
+            ax.set_ylabel("Time (s)", fontsize=10)
+            ax.tick_params(axis='x', rotation=45)
 
-        # Hide individual legends
-        for ax in axes:
-            ax.get_legend().remove()
-            
-        # Add a single legend for the entire figure
-        fig.legend(
-            handles,
-            labels,
-            loc = 'upper center',
-            bbox_to_anchor = (0.5, -0.05),
-            ncol = len(labels)
-            )
-        fig.suptitle('Dependencies between components', y=1.02)
+        # Remove any unused subplots (if components < total grid slots)
+        for i in range(num_components, len(axes)):
+            fig.delaxes(axes[i])
+
         plt.tight_layout()
-
         fig_name = os.path.join(self.config.plots_path, 'dependencies.png')
         fig.savefig(
-            fname = fig_name,
-            bbox_inches = 'tight'
-            )
+            fname=fig_name,
+            bbox_inches='tight'
+        )
 
     def _plot_stacked_events(self):
         # Stacked plot of all components
@@ -421,13 +459,13 @@ class Simulation:
         list_total_component_waiting = [component.waiting_time for component in self.coupled_components]
         list_total_component_interpo = [component.interpo_time for component in self.coupled_components]
         list_total_component_sending = [component.sending_time for component in self.coupled_components]
-        ax.bar(self.coupled_component_names, list_total_component_exe_time, width=0.7, color='C0')
+        ax.bar(self.coupled_component_names, list_total_component_exe_time, width=0.7, color=self.plots_color_map['Component'])
         offset = list(list_total_component_exe_time)
-        ax.bar(self.coupled_component_names, list_total_component_waiting, width=0.7, bottom=offset, color='C1')
+        ax.bar(self.coupled_component_names, list_total_component_waiting, width=0.7, bottom=offset, color=self.plots_color_map['Waiting'])
         offset = [x + y for x, y in zip(offset, list(list_total_component_waiting))]
-        ax.bar(self.coupled_component_names, list_total_component_interpo, width=0.7, bottom=offset, color='C2')
+        ax.bar(self.coupled_component_names, list_total_component_interpo, width=0.7, bottom=offset, color=self.plots_color_map['Interpo'])
         offset = [x + y for x, y in zip(offset, list(list_total_component_interpo))]
-        ax.bar(self.coupled_component_names, list_total_component_sending, width=0.7, bottom=offset, color='C8')
+        ax.bar(self.coupled_component_names, list_total_component_sending, width=0.7, bottom=offset, color=self.plots_color_map['Sending'])
         ax.legend(labels=['Component', 'Waiting', 'Interpolation', 'Sending'], bbox_to_anchor=(1.05, 1),
                    loc="upper left", borderaxespad=0, prop={'size': 8})
         ax.set_ylabel("Elapsed time (s)")
@@ -496,13 +534,15 @@ class Simulation:
 
             # Plot component timesteps
             data_to_print.plot(ax=ax7[count], kind='bar', x='Time', y='Component',
-                               legend=False, color=["C0"], title=component.name)
+                               legend=False, color=self.plots_color_map['Component'], title=component.name)
             ax7[count].set_ylabel("time (s)")
             ax7[count].set_xlabel("cpl step")
 
             # Plot coupling timesteps
+            names = [col for col in data_to_print.columns if col != 'Time']
+            colors = [self.plots_color_map[name] for name in names]
             data_to_print.plot.bar(ax=ax8[count], x='Time', stacked=True, legend=False,
-                                   color=['C0', 'C1', 'C2', 'C8'], title=component.name)
+                                   color=colors, title=component.name)
             ax8[count].set_ylabel("time (s)")
             ax8[count].set_xlabel("timestep")
 
