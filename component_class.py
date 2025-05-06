@@ -168,6 +168,7 @@ class Component:
         # Rename kind column values SN to PUT, RC to GET
         self.fields.kind.replace({'SN': 'PUT', 'RC': 'GET'}, inplace=True)
 
+
     def read_from_netcdf(self):
         # Get the names of the components used by exploring the number of files that start with "timeline_" in the
         # data_path
@@ -260,9 +261,9 @@ class Component:
 
     def compute_metrics(self, coupled_execution_time, coupled_execution_cost, simulation_length):
 
-        self.waiting_time = self.final_field_results.waiting.sum()
-        self.interpo_time = self.final_field_results.interpolation.sum()
-        self.sending_time = self.final_field_results.sending.sum()
+        self.waiting_time = self.final_field_results.Waiting.sum()
+        self.interpo_time = self.final_field_results.Interpo.sum()
+        self.sending_time = self.final_field_results.Sending.sum()
         self.total_waiting_cost = self.waiting_time / 3600 * self.nproc
         self.total_interpo_cost = self.interpo_time / 3600 * self.nproc
         self.total_sending_cost = self.sending_time / 3600 * self.nproc

@@ -34,6 +34,7 @@ class LuciaConfig:
         self.num_ts_print = args.num_ts_print
         self.components_to_ignore = args.components_to_ignore
 
+
     # Check if the data_path is correct by checking lucia.??.000000 or timeline_*.nc files Return an error if no data
     # is found. If data is found, return the version of lucia used and the number of components
     def check_data_path_get_lucia_version(self):
@@ -49,14 +50,19 @@ class LuciaConfig:
         if len(lucia_files) < 2 and len(timeline_files) < 2:
             sys.exit("\nERROR: data_path does not contain lucia.??.000000 or timeline_*.nc files. "
                      "Check the path and try again.")
+
         # If enough lucia.??.000000 files are found, return lucia_version = 1
         if len(lucia_files) >= 2:
             self.lucia_version = 1
             self.number_of_components = len(lucia_files)
+
+        # TODO: Default is lucia_v2
         # If only enough timeline_* netCDF files found, return lucia_version = 2
-        else:
+        elif len(timeline_files) >= 2:
             self.lucia_version = 2
             self.number_of_components = len(timeline_files)
+
+
 
     # Create directories where outputs will be stored. Skip if they already exist
     def create_output_directories(self):
