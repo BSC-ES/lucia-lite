@@ -185,7 +185,7 @@ class Component:
                 component_found = True
                 self.name = name
                 self.data = d.to_dataframe()
-                if self.args.toy_model.lower() == 'true':
+                if self.args.toy_model == 'true':
                     self.nproc = d.dims['toy_nprocs']
                     self.data['process_id'] = self.data.index.get_level_values('toy_nprocs')
                 else:

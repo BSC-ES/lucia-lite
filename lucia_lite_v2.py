@@ -14,7 +14,7 @@
 # along with Auto LB Workflow. If not, see <http://www.gnu.org/licenses/>.
 
 
-import matplotlib as mpl
+#import matplotlib as mpl
 import argparse
 import os
 import time
@@ -62,7 +62,7 @@ def main():
     simulation.write_results()
 
     # Plot the results
-    simulation.show_plots()
+    simulation.show_plots(args.generate_plots)
 
 
 def parse_args():
@@ -109,6 +109,13 @@ def parse_args():
         type=str,
         default='false',
         help='Use Toy Model particularities or not'
+        )
+    
+    parser.add_argument(
+        '--generate_plots',
+        type=str,
+        default='false',
+        help='Generate plots'
         )
 
     # Parse the arguments

@@ -331,7 +331,10 @@ class Simulation:
         print("Coupled CHSY: %.3f" % self.chsy)
         print("Coupling cost: %.3f%%" % (self.coupling_cost * 100))
 
-    def show_plots(self):
+    def show_plots(self, _='false'):
+        if _ == 'false':
+            return
+    
         print("\nPlotting results...")
         self._plot_time_per_event()
         self.__plot_dependencies()
@@ -365,22 +368,14 @@ class Simulation:
         """
         Plot dependencies between componen pairs.
         """
-        print("DEV: PLOT DEPENDENCIES")
-
         fig, axes = plt.subplots(1, len(self.dependency_metrics.items()), figsize=(3 * len(self.dependency_metrics.items()), 5), sharey=True)
-
-        print(f"self.dependency_metrics.items(): {self.dependency_metrics.items()}")
 
         # Transform data into a DataFrame for simple plotting
         df_list = []
         for comp, dependencies in self.dependency_metrics.items():
             for dep, metrics in dependencies.items():
-                print(f"comp: {comp}, dependencies: {dependencies}, dep: {dep}, metrics: {metrics}")
                 df_list.append([comp, dep] + list(metrics.values()))
-                print(f"list(metrics.values()) {list(metrics.values())}")
-        print(f"df_list: {df_list}")
         df = pd.DataFrame(df_list, columns=['Component', 'Dependency', 'Sending', 'Interpolation', 'Waiting'])
-        print(f"df: {df}")
 
         components = df['Component'].unique()
         for ax, comp in zip(axes, components):
