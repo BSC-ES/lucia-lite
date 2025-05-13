@@ -29,29 +29,6 @@ def read_csv(full_name):
                        dtype={'tsid': str, 'field_id': str, 'order': str, 'action': str, 'time': float}).iloc[:, 1:]
 
 
-def prepare_dataframe(data_in):
-    # Separate header from data
-    is_head = data_in['time'].isna()
-    head = data_in[is_head].copy()  # Full copy to avoid warning when changing column datatype
-    data = data_in[~is_head].copy()
-
-    # Get fields
-    fields = head[pd.notnull(head.order)].copy()
-    fields.rename(index=str, columns={"tsid": "kind", "order": "fields", "time": "destination_component"}, inplace=True)
-    del fields["action"]
-    fields.field_id = fields.field_id.astype(int)
-
-    # Change datatype of columns
-    data[["tsid", "field_id"]] = data[["tsid", "field_id"]].astype(int)
-
-    # Use the first timer as base-time
-    if data.shape[0] > 0:
-        base_time = data.time.iloc[0]
-        data.time = data.time - base_time
-
-    return fields, data
-
-
 class Component:
 
     def __init__(self, component_number, config, args):
@@ -94,6 +71,29 @@ class Component:
         self.calculation_time = None
         self.communication_time = None
 
+    def prepare_dataframe(self, df):
+        # Separate header from data
+        is_head = df['time'].isna()
+        head = df[is_head].copy()  # Full copy to avoid warning when changing column datatype
+        data = df[~is_head].copy()
+
+        # Get fields
+        fields = head[pd.notnull(head.order)].copy()
+        fields.rename(index=str, columns={"tsid": "kind", "order": "fields", "time": "destination_component"},
+                      inplace=True)
+        del fields["action"]
+        fields.field_id = fields.field_id.astype(int)
+
+        # Change datatype of columns
+        data[["tsid", "field_id"]] = data[["tsid", "field_id"]].astype(int)
+
+        # Use the first timer as base-time
+        if data.shape[0] > 0:
+            self.base_time = data.time.iloc[0]
+            data.time = data.time - self.base_time
+
+        return fields, data
+
     def read_data(self):
         # Create the mapping between lucia_version and the function to read the data
         data_readers = {
@@ -115,7 +115,7 @@ class Component:
         df_master = read_csv(full_name)
         self.name = df_master.iloc[1, 1]
         self.nproc = int(df_master.iloc[2, 1])
-        self.fields, data_master = prepare_dataframe(df_master)
+        self.fields, data_master = self.prepare_dataframe(df_master)
         self.ts_ids = np.sort(data_master.tsid.unique())
         self.number_ts = len(self.ts_ids)
 
@@ -136,11 +136,12 @@ class Component:
             full_name = os.path.join(self.config.data_path, file_name)
             process_id = int(file_name.split('.')[2])
             df = read_csv(full_name)
-            _, data_df = prepare_dataframe(df)
+            _, data_df = self.prepare_dataframe(df)
             # In case only the master process communicates with Oasis
             if not data_df.empty:
                 # Merge before and after events into the same row
-                data_df = data_df.pivot_table(index=['tsid', 'field_id', 'action'], columns='order', values='time').reset_index()
+                data_df = data_df.pivot_table(index=['tsid', 'field_id', 'action'], columns='order',
+                                              values='time').reset_index()
 
                 # Rename columns to use the timer_strt and timer_stop naming
                 data_df.rename(columns={'Before': 'timer_strt', 'After': 'timer_stop'}, inplace=True)
@@ -167,7 +168,6 @@ class Component:
         # Format the fields dataframe
         # Rename kind column values SN to PUT, RC to GET
         self.fields.kind.replace({'SN': 'PUT', 'RC': 'GET'}, inplace=True)
-
 
     def read_from_netcdf(self):
         # Get the names of the components used by exploring the number of files that start with "timeline_" in the
@@ -232,7 +232,6 @@ class Component:
         self.base_time = master_data.loc[0]['timer_strt']
         self.data['timer_strt'] = self.data['timer_strt'] - self.base_time
         self.data['timer_stop'] = self.data['timer_stop'] - self.base_time
-
 
     # Ignore irregular ts from the initialization and finalization of the execution
     def delete_init_end_ts(self, first_ts_id, last_ts_id):
