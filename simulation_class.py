@@ -221,7 +221,7 @@ class Simulation:
                 }
                 frames.append(frame)
             if frames:
-                self.dependency_metrics[component.name] = pd.DataFrame(frames).set_index('to_component')
+                self.dependency_metrics[component.name] = pd.DataFrame(frames)
 
             # Access and print each float value independently
             # self.dependency_metrics[component.name] = {}
@@ -381,7 +381,7 @@ class Simulation:
             self._plot_timesteps()
         # Pie plot with computing cost of each coupling event
         self._plot_pie()
-        # self._plot_timeline()
+        self._plot_timeline_old()
 
     def _plot_time_per_event(self):
         fig, ax = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 4, 3), sharey=True)
@@ -411,14 +411,18 @@ class Simulation:
         print(f"self.dependency_metrics.items(): {self.dependency_metrics.items()}")
 
         # Transform data into a DataFrame for simple plotting
-        df_list = []
-        for comp, dependencies in self.dependency_metrics.items():
-            for dep, metrics in dependencies.items():
-                print(f"comp: {comp}, dependencies: {dependencies}, dep: {dep}, metrics: {metrics}")
-                df_list.append([comp, dep] + list(metrics.values()))
-                print(f"list(metrics.values()) {list(metrics.values())}")
-        print(f"df_list: {df_list}")
-        df = pd.DataFrame(df_list, columns=['Component', 'Dependency', 'Sending', 'Interpolation', 'Waiting'])
+        # df_list = []
+        # for comp, dependencies in self.dependency_metrics.items():
+        #     for dep, metrics in dependencies.items():
+        #         print(f"comp: {comp}, dependencies: {dependencies}, dep: {dep}, metrics: {metrics}")
+        #         df_list.append([comp, dep] + list(metrics.values))
+        #         print(f"list(metrics.values()) {list(metrics.values)}")
+        # print(f"df_list: {df_list}")
+        # df = pd.DataFrame(df_list, columns=['Component', 'Dependency', 'Sending', 'Interpolation', 'Waiting'])
+        df_list = pd.concat(
+            [df.assign(component=key) for key, df in self.dependency_metrics.items()], ignore_index=True)
+        df_list = df_list.rename(columns={'component': 'Component', 'to_component': 'Dependency', 'Interpo': 'Interpolation'})
+        df = df_list[['Component', 'Dependency', 'Sending', 'Interpolation', 'Waiting']]
         print(f"df: {df}")
 
         components = df['Component'].unique()
@@ -599,6 +603,79 @@ class Simulation:
 
         # Initialize the plot
         fig, ax1 = plt.subplots(figsize=(20, 9))
+        barh_height = 1
+        # Initialize the vertical offset
+        y_offset = 0
+
+        for component_number, component in enumerate(self.coupled_components):
+            df = component.data.copy()
+
+            # Group by process_id
+            for pid, group in df.groupby('process_id'):
+                group_sorted = group.sort_values(by="timer_strt").reset_index(drop=True)
+                prev_end = None
+                #if pid > 40:
+                #    continue
+                print(f"Plotting {component.name} - process_id: {pid}")
+                for _, row in group_sorted.iterrows():
+                    start = row['timer_strt']
+                    stop = row['timer_stop']
+                    duration = stop - start
+                    action = row['action']
+                    color = color_map.get(action, 'C0')  # Default to computation if action not found
+                    # Fill in computation gap if there's time between events
+                    if prev_end is not None and start > prev_end:
+                        comp_start = prev_end
+                        comp_duration = start - prev_end
+                        ax1.barh(
+                            y=y_offset,
+                            width=comp_duration,
+                            left=comp_start,
+                            height=barh_height,
+                            color=color_map['calculation'],
+                            edgecolor='black',
+                            linewidth=0
+                        )
+                    ax1.barh(
+                        y=y_offset,
+                        width=duration,
+                        left=start,
+                        height=barh_height,
+                        color=color,
+                        edgecolor='black',
+                        linewidth=0
+                    )
+
+                    # Update the end time for the next event
+                    prev_end = max(prev_end or 0, stop)
+
+                # Update the y_offset for the next pid
+                y_offset += 1
+
+        ax1.set_xlabel("Time")
+        ax1.set_ylabel("Process ID")
+
+        # Create legend
+        handles = [plt.Rectangle((0, 0), 1, 1, color=color_map[action]) for action in color_map]
+        labels = list(color_map.keys())
+        ax1.legend(handles, labels, title="Actions", loc='upper right')
+        ax1.set_title("Timeline of Actions per Process ID")
+        plt.tight_layout()
+        plt.savefig(os.path.join(self.config.plots_path, 'timeline.eps'), bbox_inches='tight')
+        plt.show()
+
+    def _plot_timeline_old(self):
+        print("\nPlotting timeline...")
+        # Create a colormap for different actions
+        color_map = {
+            'calculation': 'C0',
+            'GET': 'C1',
+            'MAP': 'C3',
+            'PUT': 'C4'
+        }
+
+        # Initialize the plot
+        fig, ax1 = plt.subplots(figsize=(20, 9))
         # Initialize the vertical offset
         y_offset = 0
         # Accumulator of processes
@@ -607,8 +684,8 @@ class Simulation:
         plot_strt_time = -math.inf
         plot_stop_time = math.inf
         # Height used for each line
-        barh_height = 10
-        barh_margin = 0
+        barh_height = 1
+        barh_margin = 0.5
         space_between_yticks = barh_height + barh_margin
         # Control the position of the component name
         y2_ticks_positioning = []
