@@ -34,6 +34,11 @@ def autolabelf(rects, ax):
                     textcoords="offset points",
                     ha='center', va='bottom')
 
+def get_ytick2_positions(component_process_ids, base_y_offset, barh_height):
+    """Get the ytick2 position for the middle process in a component."""
+    mid_index = len(component_process_ids) // 2
+    return base_y_offset + mid_index - (1 - barh_height) / 2
+
 
 class Simulation:
     def __init__(self, config, args):
@@ -61,10 +66,14 @@ class Simulation:
         # Plots
         self.plots_color_map = {
             'Component': 'C0',
+            'calculation': 'C0',
             'Interpo': 'C2',
             'Interpolation': 'C2',
+            'MAP': 'C2',
             'Waiting': 'C1',
-            'Sending': 'C8'
+            'GET': 'C1',
+            'Sending': 'C8',
+            'PUT': 'C8'
         }
 
     # Call the read methods for each component. Append the component to the list of components if not ignored
@@ -105,7 +114,7 @@ class Simulation:
                 self.config.ignore_init_ts + self.config.ignore_end_ts):
             sys.exit("\nERROR: More coupling steps to analyze than the ones executed. Try reducing 'num_ts_print'.")
 
-        # Get first and last timestep ids to be analyzed
+        # Get the first and last timestep ids to be analyzed
         self.first_ts_id = most_frequent_coupled_component.ts_ids[self.config.ignore_init_ts]
         self.last_ts_id = most_frequent_coupled_component.ts_ids[-(self.config.ignore_end_ts + 1)]
 
@@ -117,10 +126,15 @@ class Simulation:
                  pd.to_timedelta(self.last_ts_id, unit='s')))
 
         # Delete the first and last coupling steps of the execution from all components
-        [component.delete_init_end_ts(self.first_ts_id, self.last_ts_id) for component in
-         self.coupled_components]
+        [component.delete_init_end_ts(self.first_ts_id, self.last_ts_id)
+            for component in self.coupled_components]
 
-        # Get number of coupling steps executed (using the Master process) and the coupling step IDS that will be
+        # Update timer_strt and timer_stop of the components after deleting the first and last coupling steps
+        first_simulation_timestamp = min([component.data.timer_strt.min() for component in self.coupled_components])
+        [component.update_timers_after_deleting_init_end_ts(first_simulation_timestamp)
+            for component in self.coupled_components]
+
+        # Get the number of coupling steps executed (using the Master process) and the coupling step IDS that will be
         # studied in detail
         for component in self.coupled_components:
             valid_ts = component.ts_ids[(component.ts_ids >= self.first_ts_id) & (component.ts_ids <= self.last_ts_id)]
@@ -381,7 +395,8 @@ class Simulation:
             self._plot_timesteps()
         # Pie plot with computing cost of each coupling event
         self._plot_pie()
-        self._plot_timeline_old()
+        self._plot_timeline()
+        self._plot_tsids()
 
     def _plot_time_per_event(self):
         fig, ax = plt.subplots(1, self.number_coupled_components, figsize=(self.number_coupled_components * 4, 3), sharey=True)
@@ -591,187 +606,152 @@ class Simulation:
         fig_name = os.path.join(self.config.plots_path, 'core-hours_cpl_event.eps')
         fig9.savefig(fig_name)
 
+    def get_time_bounds(self):
+        """Compute global min/max time across all components and selected TSIDs."""
+        min_time = min(
+            component.data[component.data['tsid'].isin(self.ts_ids_to_study)]['timer_strt'].min()
+            for component in self.coupled_components
+        )
+        max_time = max(
+            component.data[component.data['tsid'].isin(self.ts_ids_to_study)]['timer_stop'].max()
+            for component in self.coupled_components
+        )
+        return min_time, max_time
+
     def _plot_timeline(self):
         print("\nPlotting timeline...")
-        # Create a colormap for different actions
-        color_map = {
-            'calculation': 'C0',
-            'GET': 'C1',
-            'MAP': 'C3',
-            'PUT': 'C4'
-        }
-
-        # Initialize the plot
         fig, ax1 = plt.subplots(figsize=(20, 9))
-        barh_height = 1
-        # Initialize the vertical offset
+        barh_height = 0.8
         y_offset = 0
 
-        for component_number, component in enumerate(self.coupled_components):
-            df = component.data.copy()
+        min_time, max_time = self.get_time_bounds()
+        ytick_positions = []
+        ytick2_positions = []
 
-            # Group by process_id
-            for pid, group in df.groupby('process_id'):
-                group_sorted = group.sort_values(by="timer_strt").reset_index(drop=True)
-                prev_end = None
-                #if pid > 40:
-                #    continue
-                print(f"Plotting {component.name} - process_id: {pid}")
-                for _, row in group_sorted.iterrows():
-                    start = row['timer_strt']
-                    stop = row['timer_stop']
-                    duration = stop - start
-                    action = row['action']
-                    color = color_map.get(action, 'C0')  # Default to computation if action not found
-                    # Fill in computation gap if there's time between events
-                    if prev_end is not None and start > prev_end:
-                        comp_start = prev_end
-                        comp_duration = start - prev_end
-                        ax1.barh(
-                            y=y_offset,
-                            width=comp_duration,
-                            left=comp_start,
-                            height=barh_height,
-                            color=color_map['calculation'],
-                            edgecolor='black',
-                            linewidth=0
-                        )
-                    ax1.barh(
-                        y=y_offset,
-                        width=duration,
-                        left=start,
-                        height=barh_height,
-                        color=color,
-                        edgecolor='black',
-                        linewidth=0
+        for component in self.coupled_components:
+            print(f"Plotting component: {component.name}")
+            df = component.data.copy()
+            df = df[df['tsid'].isin(self.ts_ids_to_study)]
+            df['duration'] = df['timer_stop'] - df['timer_strt']
+
+            print(f"First start_time: {df['timer_strt'].min()}")
+            print(f"Last stop_time: {df['timer_stop'].max()}")
+            print(f"timesteps ids: {df['tsid'].unique()}")
+
+            process_ids = df['process_id'].unique()
+            for pid in process_ids:
+                df_pid = df[df['process_id'] == pid]
+                ytick_positions.append(y_offset + 0.5)
+
+                # CPU time and action durations
+                cpu_time = [(df_pid['timer_strt'].min(), df_pid['timer_stop'].max() - df_pid['timer_strt'].min())]
+                actions = ['GET', 'PUT', 'MAP']
+                ax1.broken_barh(cpu_time, (y_offset, barh_height),
+                                color=self.plots_color_map['Component'])
+                for action in actions:
+                    action_df = df_pid[df_pid['action'] == action]
+                    ax1.broken_barh(
+                        np.column_stack((action_df['timer_strt'], action_df['duration'])),
+                        (y_offset, barh_height),
+                        color=self.plots_color_map[action]
                     )
 
-                    # Update the end time for the next event
-                    prev_end = max(prev_end or 0, stop)
+                # First and middle process lines
+                if pid == process_ids[0]:
+                    ax1.hlines(y=y_offset - (1 - barh_height) / 2, xmin=min_time, xmax=max_time, color='black',
+                               linewidth=2)
+                if pid == process_ids[len(process_ids) // 2]:
+                    ytick2_positions.append(y_offset - 0.5)
 
-                # Update the y_offset for the next pid
                 y_offset += 1
 
-        ax1.set_xlabel("Time")
+        # Set y-ticks and labels
+        labels = np.concatenate([component.data['process_id'].unique() for component in self.coupled_components])
+        max_labels = 40
+        if len(ytick_positions) > max_labels:
+            indices = np.linspace(0, len(ytick_positions) - 1, max_labels, dtype=int)
+            ax1.set_yticks(np.array(ytick_positions)[indices])
+            ax1.set_yticklabels(np.array(labels)[indices])
+        else:
+            ax1.set_yticks(ytick_positions)
+            ax1.set_yticklabels(labels)
+
+        ax1.set_xlabel("Time (s)")
         ax1.set_ylabel("Process ID")
 
-        # Create legend
-        handles = [plt.Rectangle((0, 0), 1, 1, color=color_map[action]) for action in color_map]
-        labels = list(color_map.keys())
-        ax1.legend(handles, labels, title="Actions", loc='upper right')
-        ax1.set_title("Timeline of Actions per Process ID")
-        plt.tight_layout()
-        plt.savefig(os.path.join(self.config.plots_path, 'timeline.eps'), bbox_inches='tight')
-        plt.show()
-
-    def _plot_timeline_old(self):
-        print("\nPlotting timeline...")
-        # Create a colormap for different actions
-        color_map = {
-            'calculation': 'C0',
-            'GET': 'C1',
-            'MAP': 'C3',
-            'PUT': 'C4'
-        }
-
-        # Initialize the plot
-        fig, ax1 = plt.subplots(figsize=(20, 9))
-        # Initialize the vertical offset
-        y_offset = 0
-        # Accumulator of processes
-        acc_nproc = 0
-        # Minimum strt_time of all components. Initialize with infinity
-        plot_strt_time = -math.inf
-        plot_stop_time = math.inf
-        # Height used for each line
-        barh_height = 1
-        barh_margin = 0.5
-        space_between_yticks = barh_height + barh_margin
-        # Control the position of the component name
-        y2_ticks_positioning = []
-        for component_number, component in enumerate(self.coupled_components):
-            df = component.data[['process_id', 'tsid', 'action', 'timer_strt', 'timer_stop']].copy()
-            df = df[df['action'].isin(['GET', 'PUT', 'MAP', 'calculation'])]
-            # TODO: Use only timesteps that are going to be studied
-            df = df[df['tsid'].isin(self.ts_ids_to_study)]
-            # Update the plot start and stop time
-            plot_strt_time = max(plot_strt_time, df.timer_strt.min())
-            plot_stop_time = min(plot_stop_time, df.timer_stop.max())
-            # Define the calculation as the time between any consecutive coupling event
-            calculation_rows = pd.DataFrame(columns=df.columns)
-            calculation_rows['process_id'] = df['process_id']
-            calculation_rows['tsid'] = df['tsid']
-            calculation_rows['action'] = 'calculation'
-            calculation_rows['timer_strt'] = df['timer_stop']
-            calculation_rows['timer_stop'] = df['timer_strt'].shift(-1)
-            # Append the calculation rows to the dataframe
-            df = pd.concat([df, calculation_rows]).sort_index().reset_index(drop=True)
-            df.dropna(inplace=True)  # Drop the last row, which is NaN due to the shift(-1)
-            df['duration'] = df['timer_stop'] - df['timer_strt']
-            for it, proc in enumerate(df['process_id'].unique()):
-                # Get the data for each process_id
-                p_df = df[df['process_id'] == proc].iloc[:-1]
-                # Create a list of tuples containing 'timer_strt' and 'duration'
-                timer_duration_tuples = list(zip(p_df['timer_strt'].values, p_df['duration'].values))
-                # Create the mapping between the actions and the colors
-                timer_color_map = [color_map[action] for action in p_df['action'].values]
-                # Calculate the position of the horizontal bar
-                y_position_barh = acc_nproc * space_between_yticks
-                # Plot a single horizontal bar for each process_id
-                ax1.broken_barh(timer_duration_tuples, (y_position_barh, barh_height), facecolors=timer_color_map)
-                # Get the minimum time of each timestep id
-                tsid_min_time = p_df.groupby('tsid')['timer_strt'].min()
-                # Plot a vertical line for each timestep id
-                if proc == 0:
-                    for tsid, strt_time in tsid_min_time.items():
-                        ax1.vlines(strt_time, y_position_barh, y_position_barh + component.nproc * barh_height, colors='k', linestyles='dashed')
-                        # Plot the timestep id
-                        if tsid != tsid_min_time.index[0]:
-                            ax1.text(strt_time, y_position_barh, tsid, fontsize=8)
-
-                # Increment the counter of processes
-                acc_nproc += 1
-                # print("y_position_barh: %d" % y_position_barh)
-
-            # Calculate position of the component name
-            if component.nproc > 1:
-                y2_ticks_positioning.append(y_offset + component.nproc/2 * space_between_yticks)
-            else:
-                y2_ticks_positioning.append(y_offset + space_between_yticks/2)
-
-            # Calculate position of the new box as the upper position of the last process of this component
-            y_offset += component.nproc * space_between_yticks
-            # Draw an horizontal line at y_offset
-            ax1.hlines(y_offset, plot_strt_time, plot_stop_time, colors='k', linestyles='-')
-
-            print("y_offset: %d" % y_offset)
-
-        # Set the yticks for ax1
-        num_labels = 20
-        label_step = max(1, self.total_nprocs // num_labels)  # Ensure label_step is at least 1
-        label_step = max(1, 5 * round(label_step / 5))  # Round to the nearest multiple of 5
-        y_ticks_positioning = [space_between_yticks / 2 + space_between_yticks * n for n in
-                               range(0, self.total_nprocs, label_step)]
-        ax1.set_yticks(y_ticks_positioning, labels=[f'{n}' for n in range(0, self.total_nprocs, label_step)])
-
-        # Set the yticks for ax2
         ax2 = ax1.twinx()
-        ax2.set_yticks(y2_ticks_positioning, labels=[c.name for c in self.coupled_components])
+        ax2.set_yticks(ytick2_positions)
+        ax2.set_yticklabels([component.name for component in self.coupled_components])
+        ax2.set_ylim(ax1.get_ylim())
 
-        # Set labels and title
-        ax1.set_ylim(0, space_between_yticks * self.total_nprocs)
-        ax1.set_xlim(plot_strt_time, plot_stop_time)
-        ax2.set_ylim(0, space_between_yticks * self.total_nprocs)
-        ax1.set_ylabel('process_id')
-        ax1.set_xlabel('time (s)')
-        ax1.set_title('Timeline plot')
+        fig.tight_layout()
+        fig.savefig(os.path.join(self.config.plots_path, 'timeline.png'), bbox_inches='tight', dpi=300)
 
-        # Show the legend
-        legend_labels = [plt.Rectangle((plot_strt_time, 0), 1, 1, fc=color_map[action]) for action in color_map]
-        legend_texts = list(color_map.keys())
-        ax1.legend(legend_labels, legend_texts, bbox_to_anchor=(1, 1.05), loc='upper right', borderaxespad=0,
-                   fontsize=10, ncol=4)
-        plt.savefig(os.path.join(self.config.plots_path, 'timeline.eps'), bbox_inches='tight')
-        plt.show()
+    def _plot_tsids(self):
+        print("\nPlotting timestep IDs...")
+        fig, ax1 = plt.subplots(figsize=(20, 9))
+        y_offset = 0
+        bar_height = 0.8
+        ytick_positions = []
+        ytick2_positions = []
 
-        print('Bye')
+        min_time, max_time = self.get_time_bounds()
+        unique_process_ids = np.concatenate(
+            [component.data['process_id'].unique() for component in self.coupled_components])
+
+        # Assign colors to TSIDs
+        all_ts_ids = np.concatenate([component.data['tsid'].unique() for component in self.coupled_components])
+        unique_ts_ids = np.unique(all_ts_ids)
+        cmap = plt.get_cmap('tab20')
+        tsids_colors = {tsid: cmap(i % cmap.N) for i, tsid in enumerate(unique_ts_ids)}
+
+        for component in self.coupled_components:
+            print(f"Plotting component: {component.name}")
+            df = component.data.copy()
+            df = df[df['tsid'].isin(self.ts_ids_to_study)]
+            df.sort_values(by=['process_id', 'tsid'], inplace=True)
+
+            process_ids = df['process_id'].unique()
+            for pid in process_ids:
+                df_pid = df[df['process_id'] == pid]
+                timestep_strt = df_pid.groupby('tsid')['timer_strt'].min().sort_index()
+                if len(timestep_strt) < 2:
+                    continue
+
+                ytick_positions.append(y_offset + 0.5)
+                starts = timestep_strt.iloc[:-1].values
+                durations = np.diff(timestep_strt.values)
+                tsids = timestep_strt.index[:-1]
+                bars = [(s, d) for s, d in zip(starts, durations)]
+                colors = [tsids_colors[tsid] for tsid in tsids]
+
+                ax1.broken_barh(bars, (y_offset, bar_height),
+                                facecolors=colors)
+
+                if pid == process_ids[0]:
+                    ax1.hlines(y=y_offset - (1 - bar_height) / 2, xmin=min_time, xmax=max_time, color='black',
+                               linewidth=2)
+                if pid == process_ids[len(process_ids) // 2]:
+                    ytick2_positions.append(y_offset - 0.5)
+
+                y_offset += 1
+
+        max_labels = 40
+        if len(ytick_positions) > max_labels:
+            indices = np.linspace(0, len(ytick_positions) - 1, max_labels, dtype=int)
+            ax1.set_yticks(np.array(ytick_positions)[indices])
+            ax1.set_yticklabels(np.array(unique_process_ids)[indices])
+        else:
+            ax1.set_yticks(ytick_positions)
+            ax1.set_yticklabels(unique_process_ids)
+
+        ax1.set_xlabel("Time (s)")
+        ax1.set_ylabel("Process ID")
+
+        ax2 = ax1.twinx()
+        ax2.set_yticks(ytick2_positions)
+        ax2.set_yticklabels([component.name for component in self.coupled_components])
+        ax2.set_ylim(ax1.get_ylim())
+
+        fig.tight_layout()
+        fig.savefig(os.path.join(self.config.plots_path, 'tsids.png'), bbox_inches='tight', dpi=300)
