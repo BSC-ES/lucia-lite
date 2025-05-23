@@ -34,7 +34,7 @@ def autolabelf(rects, ax):
                     textcoords="offset points",
                     ha='center', va='bottom')
 
-def get_ytick2_positions(component_process_ids, base_y_offset, barh_height):
+def get_y_tick2_positions(component_process_ids, base_y_offset, barh_height):
     """Get the ytick2 position for the middle process in a component."""
     mid_index = len(component_process_ids) // 2
     return base_y_offset + mid_index - (1 - barh_height) / 2
@@ -621,27 +621,25 @@ class Simulation:
     def _plot_timeline(self):
         print("\nPlotting timeline...")
         fig, ax1 = plt.subplots(figsize=(20, 9))
-        barh_height = 0.8
         y_offset = 0
+        default_barh_height = 1
+        y_tick_positions = []
+        y_tick_labels = []
+        y_tick2_positions = []
 
         min_time, max_time = self.get_time_bounds()
-        ytick_positions = []
-        ytick2_positions = []
 
         for component in self.coupled_components:
-            print(f"Plotting component: {component.name}")
             df = component.data.copy()
             df = df[df['tsid'].isin(self.ts_ids_to_study)]
             df['duration'] = df['timer_stop'] - df['timer_strt']
 
-            print(f"First start_time: {df['timer_strt'].min()}")
-            print(f"Last stop_time: {df['timer_stop'].max()}")
-            print(f"timesteps ids: {df['tsid'].unique()}")
-
             process_ids = df['process_id'].unique()
+            ratio_real_nproc_to_process_ids = component.nproc / len(process_ids)
+            barh_height = default_barh_height * ratio_real_nproc_to_process_ids
+            y_tick_component_size = barh_height * len(process_ids)
             for pid in process_ids:
                 df_pid = df[df['process_id'] == pid]
-                ytick_positions.append(y_offset + 0.5)
 
                 # CPU time and action durations
                 cpu_time = [(df_pid['timer_strt'].min(), df_pid['timer_stop'].max() - df_pid['timer_strt'].min())]
@@ -658,29 +656,24 @@ class Simulation:
 
                 # First and middle process lines
                 if pid == process_ids[0]:
-                    ax1.hlines(y=y_offset - (1 - barh_height) / 2, xmin=min_time, xmax=max_time, color='black',
-                               linewidth=2)
+                    ax1.hlines(y=y_offset, xmin=min_time, xmax=max_time, color='black',
+                               linewidth=1)
                 if pid == process_ids[len(process_ids) // 2]:
-                    ytick2_positions.append(y_offset - 0.5)
+                    y_tick_positions.append(y_offset)
+                    y_tick_labels.append(f"0..{component.nproc}")
+                    y_tick2_positions.append(y_offset + default_barh_height / 2)
 
-                y_offset += 1
+                y_offset += ratio_real_nproc_to_process_ids
 
-        # Set y-ticks and labels
-        labels = np.concatenate([component.data['process_id'].unique() for component in self.coupled_components])
-        max_labels = 40
-        if len(ytick_positions) > max_labels:
-            indices = np.linspace(0, len(ytick_positions) - 1, max_labels, dtype=int)
-            ax1.set_yticks(np.array(ytick_positions)[indices])
-            ax1.set_yticklabels(np.array(labels)[indices])
-        else:
-            ax1.set_yticks(ytick_positions)
-            ax1.set_yticklabels(labels)
+        ax1.set_yticks(y_tick_positions)
+        ax1.set_yticklabels(y_tick_labels, rotation=90)
+        ax1.set_yticklabels(y_tick_labels, rotation=90, va='center')
 
         ax1.set_xlabel("Time (s)")
         ax1.set_ylabel("Process ID")
 
         ax2 = ax1.twinx()
-        ax2.set_yticks(ytick2_positions)
+        ax2.set_yticks(y_tick2_positions)
         ax2.set_yticklabels([component.name for component in self.coupled_components])
         ax2.set_ylim(ax1.get_ylim())
 
@@ -691,9 +684,10 @@ class Simulation:
         print("\nPlotting timestep IDs...")
         fig, ax1 = plt.subplots(figsize=(20, 9))
         y_offset = 0
-        bar_height = 0.8
-        ytick_positions = []
-        ytick2_positions = []
+        default_barh_height = 1
+        y_tick_positions = []
+        y_tick_labels = []
+        y_tick2_positions = []
 
         min_time, max_time = self.get_time_bounds()
         unique_process_ids = np.concatenate(
@@ -706,50 +700,48 @@ class Simulation:
         tsids_colors = {tsid: cmap(i % cmap.N) for i, tsid in enumerate(unique_ts_ids)}
 
         for component in self.coupled_components:
-            print(f"Plotting component: {component.name}")
             df = component.data.copy()
             df = df[df['tsid'].isin(self.ts_ids_to_study)]
             df.sort_values(by=['process_id', 'tsid'], inplace=True)
 
             process_ids = df['process_id'].unique()
+            ratio_real_nproc_to_process_ids = component.nproc / len(process_ids)
+            barh_height = default_barh_height * ratio_real_nproc_to_process_ids
+            y_tick_component_size = barh_height * len(process_ids)
             for pid in process_ids:
                 df_pid = df[df['process_id'] == pid]
                 timestep_strt = df_pid.groupby('tsid')['timer_strt'].min().sort_index()
                 if len(timestep_strt) < 2:
                     continue
 
-                ytick_positions.append(y_offset + 0.5)
                 starts = timestep_strt.iloc[:-1].values
                 durations = np.diff(timestep_strt.values)
                 tsids = timestep_strt.index[:-1]
                 bars = [(s, d) for s, d in zip(starts, durations)]
                 colors = [tsids_colors[tsid] for tsid in tsids]
 
-                ax1.broken_barh(bars, (y_offset, bar_height),
+                ax1.broken_barh(bars, (y_offset, barh_height),
                                 facecolors=colors)
 
                 if pid == process_ids[0]:
-                    ax1.hlines(y=y_offset - (1 - bar_height) / 2, xmin=min_time, xmax=max_time, color='black',
-                               linewidth=2)
+                    ax1.hlines(y=y_offset, xmin=min_time, xmax=max_time, color='black',
+                               linewidth=1)
                 if pid == process_ids[len(process_ids) // 2]:
-                    ytick2_positions.append(y_offset - 0.5)
+                    y_tick_positions.append(y_offset)
+                    y_tick_labels.append(f"0..{component.nproc}")
+                    y_tick2_positions.append(y_offset - default_barh_height / 2)
 
-                y_offset += 1
+                # Update vertical offset
+                y_offset += ratio_real_nproc_to_process_ids
 
-        max_labels = 40
-        if len(ytick_positions) > max_labels:
-            indices = np.linspace(0, len(ytick_positions) - 1, max_labels, dtype=int)
-            ax1.set_yticks(np.array(ytick_positions)[indices])
-            ax1.set_yticklabels(np.array(unique_process_ids)[indices])
-        else:
-            ax1.set_yticks(ytick_positions)
-            ax1.set_yticklabels(unique_process_ids)
+        ax1.set_yticks(y_tick_positions)
+        ax1.set_yticklabels(y_tick_labels, rotation=90, va='center')
 
         ax1.set_xlabel("Time (s)")
         ax1.set_ylabel("Process ID")
 
         ax2 = ax1.twinx()
-        ax2.set_yticks(ytick2_positions)
+        ax2.set_yticks(y_tick2_positions)
         ax2.set_yticklabels([component.name for component in self.coupled_components])
         ax2.set_ylim(ax1.get_ylim())
 
