@@ -45,7 +45,7 @@ class Component:
         self.ts_ids = None
         self.number_cpl_ts = None
         self.ts_ids_to_study = None
-        self.base_time = None
+        self.base_times = None
 
         # Performance metrics
         self.sypd = None
@@ -87,10 +87,10 @@ class Component:
         # Change datatype of columns
         data[["tsid", "field_id"]] = data[["tsid", "field_id"]].astype(int)
 
-        # Use the first timer as base-time
+        # Use the first in the header as base-time
         if data.shape[0] > 0:
-            self.base_time = data.time.iloc[0]
-            data.time = data.time - self.base_time
+            base_time = float(head.iloc[0,1])
+            data.time = data.time - base_time
 
         return fields, data
 
@@ -108,7 +108,7 @@ class Component:
         data_readers[self.config.lucia_version]()
 
     def read_from_ascii(self):
-        # First read only from the master file
+        # First read from the master file only
         master_file_name = "lucia." + self.id + ".000000"
         file_name = glob.glob1(self.config.data_path, master_file_name)[0]
         full_name = os.path.join(self.config.data_path, file_name)
@@ -228,16 +228,18 @@ class Component:
         print("Component %s has id %s, %d fields, %d coupling steps, and %d processes" %
               (self.name, self.id, len(self.fields), self.number_ts, self.nproc))
 
-        # Use the master_data to get the component base-time
-        self.base_time = master_data.loc[0]['timer_strt']
-        self.data['timer_strt'] = self.data['timer_strt'] - self.base_time
-        self.data['timer_stop'] = self.data['timer_stop'] - self.base_time
-
     # Ignore irregular ts from the initialization and finalization of the execution
     def delete_init_end_ts(self, first_ts_id, last_ts_id):
         self.data = self.data[self.data.tsid.between(first_ts_id, last_ts_id)]
         self.ts_ids = self.data.tsid.unique()
         self.number_ts = len(self.ts_ids)
+
+    def update_timers_after_deleting_init_end_ts(self, first_simulation_timestamp):
+        # Use every process_id start time as its own base time
+        self.base_times = first_simulation_timestamp
+        # Align base times with the first simulation timestamp after removing the init and end ts
+        self.data['timer_strt'] = self.data['timer_strt'] - first_simulation_timestamp #self.data['process_id'].map(self.base_times)
+        self.data['timer_stop'] = self.data['timer_stop'] - first_simulation_timestamp #self.data['process_id'].map(self.base_times)
 
     def get_info_coupling_steps(self, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending):
         # Get info by coupling step
@@ -259,7 +261,6 @@ class Component:
         self.timestep_results = common_idx.add(self.timestep_results, fill_value=0)
 
     def compute_metrics(self, coupled_execution_time, coupled_execution_cost, simulation_length):
-
         self.waiting_time = self.final_field_results.Waiting.sum()
         self.interpo_time = self.final_field_results.Interpo.sum()
         self.sending_time = self.final_field_results.Sending.sum()
