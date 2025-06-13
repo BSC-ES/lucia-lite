@@ -194,8 +194,10 @@ class Component:
                     self.data['process_id'] = self.data.index.get_level_values('ny')
                 self.data.reset_index(inplace=True)
                 if 'tsid' in self.data.columns:
-                    self.number_ts = len(self.data.tsid.unique())
-                    self.ts_ids = np.sort(self.data.tsid.unique())
+                    # Drop NaN values before getting unique sorted timestamps
+                    clean_tsids = self.data.tsid[pd.notna(self.data.tsid)].unique()
+                    self.ts_ids = np.sort(clean_tsids)
+                    self.number_ts = len(self.ts_ids)
                 else:
                     print("WARNING: Could not read the number of coupling steps for component %s. " % self.name)
                     self.number_ts = 0
