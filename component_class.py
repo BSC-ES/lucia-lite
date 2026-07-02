@@ -41,6 +41,7 @@ class Component:
         self.fields = None
         self.component_dependencies = None
         self.nproc = None
+        self.nthreads = 1
         self.number_ts = None
         self.ts_ids = None
         self.number_cpl_ts = None
@@ -185,6 +186,8 @@ class Component:
             if self.component_number == d.component_id:
                 component_found = True
                 self.name = name
+                if 'nthreads' in d.attrs:
+                    self.nthreads = int(d.attrs.get('nthreads', 1))
                 self.data = d.to_dataframe()
                 if self.args.toy_model == 'true':
                     self.nproc = d.sizes['toy_nprocs']
@@ -263,29 +266,30 @@ class Component:
         self.timestep_results = common_idx.add(self.timestep_results, fill_value=0)
 
     def compute_metrics(self, coupled_execution_time, coupled_execution_cost, simulation_length):
+        ncores = self.nproc * self.nthreads
         self.waiting_time = self.final_field_results.Waiting.sum()
         self.interpo_time = self.final_field_results.Interpo.sum()
         self.sending_time = self.final_field_results.Sending.sum()
-        self.total_waiting_cost = self.waiting_time / 3600 * self.nproc
-        self.total_interpo_cost = self.interpo_time / 3600 * self.nproc
-        self.total_sending_cost = self.sending_time / 3600 * self.nproc
+        self.total_waiting_cost = self.waiting_time / 3600 * ncores
+        self.total_interpo_cost = self.interpo_time / 3600 * ncores
+        self.total_sending_cost = self.sending_time / 3600 * ncores
 
         self.total_time_in_cpl = self.waiting_time + self.interpo_time + self.sending_time
         self.percentual_time_in_cpl = (self.total_time_in_cpl / coupled_execution_time) * 100
 
-        self.percentual_cpl_cost = (self.total_time_in_cpl / 3600) * self.nproc / coupled_execution_cost * 100
+        self.percentual_cpl_cost = (self.total_time_in_cpl / 3600) * ncores / coupled_execution_cost * 100
 
         self.execution_time = coupled_execution_time - self.total_time_in_cpl
 
         self.percentual_execution_time = (self.execution_time / coupled_execution_time) * 100
 
         # Cost
-        self.execution_cost = (self.execution_time / 3600) * self.nproc
-        self.coupled_execution_cost = (coupled_execution_time / 3600) * self.nproc
+        self.execution_cost = (self.execution_time / 3600) * ncores
+        self.coupled_execution_cost = (coupled_execution_time / 3600) * ncores
 
         # CPMIP metrics
         self.sypd = simulation_length / 365 / self.execution_time
-        self.chsy = self.nproc * 24 / self.sypd
+        self.chsy = ncores * 24 / self.sypd
 
         # Old Lucia metrics
         self.calculation_time = self.execution_time + self.interpo_time

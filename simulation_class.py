@@ -157,10 +157,11 @@ class Simulation:
 
         # Get the total number of processes used by all components
         self.total_nprocs = sum([component.nproc for component in self.coupled_components])
+        self.total_ncores = sum([component.nproc * component.nthreads for component in self.coupled_components])
 
         # Get the SYPD and CHSY
         self.sypd = (self.simulation_length / 365) / self.coupled_execution_time
-        self.chsy = self.total_nprocs * (24 * self.sypd)
+        self.chsy = self.total_ncores * (24 * self.sypd)
 
     def main_computation(self):
         # Start main computation
@@ -250,7 +251,7 @@ class Simulation:
         out_summary = open(summary_file, "w")
         fields_file = os.path.join(self.config.results_path, "oasis_fields.txt")
         out_fields = open(fields_file, "w")
-        self.coupled_execution_cost = self.coupled_execution_time / 3600 * self.total_nprocs
+        self.coupled_execution_cost = self.coupled_execution_time / 3600 * self.total_ncores
 
         for component in self.coupled_components:
             file_out = os.path.join(self.config.results_path, component.name + ".txt")
@@ -310,6 +311,8 @@ class Simulation:
             # Find the coupling cost
             out_summary.write(component.name)
             out_summary.write("\nNumber of processes: %d" % component.nproc)
+            out_summary.write("\nNumber of threads per process: %d" % component.nthreads)
+            out_summary.write("\nNumber of cores: %d" % (component.nproc * component.nthreads))
             out_summary.write("\nNumber of coupling steps: %d" % component.number_cpl_ts)
             out_summary.write("\nCoupled component execution cost (coupled time (h) * num_proc): %.3f"
                               % component.coupled_execution_cost)
@@ -347,21 +350,24 @@ class Simulation:
         out_summary.write("\nTotal coupling cost: %.2f%%" % (self.coupling_cost * 100))
         self.sypd = self.simulation_length / 365 / self.coupled_execution_time
         out_summary.write("\nCoupled SYPD: %.2f" % self.sypd)
-        self.chsy = self.total_nprocs * 24 / self.sypd
+        self.chsy = self.total_ncores * 24 / self.sypd
         out_summary.write("\nCoupled CHSY: %.2f" % self.chsy)
         out_summary.close()
 
         # Table of results
         l_frames = []
         for component in self.coupled_components:
-            frame = {'component_name': component.name, 'nproc': component.nproc, 'number_ts': component.number_cpl_ts,
+            frame = {'component_name': component.name, 'nproc': component.nproc, 'nthreads': component.nthreads,
+                     'ncores': component.nproc * component.nthreads, 'number_ts': component.number_cpl_ts,
                      'exec_time': component.execution_time, 'waiting_time': component.waiting_time,
                      'interpo_time': component.interpo_time, 'sending_time': component.sending_time,
                      'sypd': component.sypd, 'chsy': component.chsy, 'cpl_cost': component.percentual_cpl_cost}
             l_frames.append(pd.DataFrame([frame]))
 
         # Add coupled data
-        frame = {'component_name': "Coupled", 'nproc': self.total_nprocs, 'number_ts': self.number_cpl_ts,
+        frame = {'component_name': "Coupled", 'nproc': self.total_nprocs, 'nthreads': '',
+                 'ncores': sum(component.nproc * component.nthreads for component in self.coupled_components),
+                 'number_ts': self.number_cpl_ts,
                  'exec_time': self.coupled_execution_time,
                  'waiting_time': sum(component.waiting_time for component in self.coupled_components),
                  'interpo_time': sum(component.interpo_time for component in self.coupled_components),
@@ -371,6 +377,8 @@ class Simulation:
         l_frames.append(pd.DataFrame([frame]))
         table_df = pd.concat(l_frames, axis=0, ignore_index=False)
         table_df[['nproc', 'number_ts']] = table_df[['nproc', 'number_ts']].astype(int)
+        table_df['nthreads'] = table_df['nthreads'].replace('', 1).astype(int)
+        table_df['ncores'] = table_df['ncores'].astype(int)
         table_out = os.path.join(self.config.results_path, "table.csv")
         table_out = open(table_out, mode='w')
         table_df.to_csv(table_out, float_format='%.3f', index=False)
