@@ -50,3 +50,43 @@ them from the components_to_ignore variable.
 Results will be stored in **lucia_lite_results** and **lucia_lite_plots** subdirectories.
 
 Find more information and some output examples in the [documentation](https://earth.bsc.es/gitlab/es/lucia-alternative/-/blob/master/Final_lucia_lite_documentation.pdf).
+
+## YAC traces
+
+Use `--coupler yac` with a direct YAC trace-set directory containing
+`trace_metadata.json` and one `*_rN.csv` file per MPI rank:
+
+```bash
+python lucia_lite_v2.py \
+  --coupler yac \
+  --data_path /path/to/traces_TIMESTAMP_N8_v0.1.1 \
+  average 0 0 4 \
+  --generate_plots false
+```
+
+The output remains `/path/to/trace-set/lucia_lite_results/table.csv` with the
+same columns as OASIS output. YAC GET and PUT events map to Lucia waiting and
+sending times. Current YAC traces do not expose MAP/interpolation events, so
+`interpo_time` is reported as zero with a warning.
+
+YAC traces also lack component thread counts. Lucia defaults to one thread per
+process; override known values when needed:
+
+```bash
+--component_nthreads ocean=2 atmos=4
+```
+
+Only complete traces with `trace_stride=1` are supported. YAC traces do not
+identify counterpart components, so dependency inference is skipped.
+
+The tracked launcher accepts the same selection:
+
+```bash
+./post_lucia.sh \
+  --coupler yac \
+  --data-path /path/to/traces_TIMESTAMP_N8_v0.1.1 \
+  --component-nthreads ocean=2
+```
+
+Run `./post_lucia.sh --help` for launcher options. Omitting `--coupler` keeps
+the existing OASIS behavior.
