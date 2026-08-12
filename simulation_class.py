@@ -370,7 +370,7 @@ class Simulation:
             l_frames.append(pd.DataFrame([frame]))
 
         # Add coupled data
-        frame = {'component_name': "Coupled", 'nproc': self.total_nprocs, 'nthreads': '',
+        frame = {'component_name': "Coupled", 'nproc': self.total_nprocs, 'nthreads': 1,
                  'ncores': sum(component.nproc * component.nthreads for component in self.coupled_components),
                  'number_ts': self.number_cpl_ts,
                  'exec_time': self.coupled_execution_time,
@@ -382,7 +382,7 @@ class Simulation:
         l_frames.append(pd.DataFrame([frame]))
         table_df = pd.concat(l_frames, axis=0, ignore_index=False)
         table_df[['nproc', 'number_ts']] = table_df[['nproc', 'number_ts']].astype(int)
-        table_df['nthreads'] = table_df['nthreads'].replace('', 1).astype(int)
+        table_df['nthreads'] = table_df['nthreads'].astype(int)
         table_df['ncores'] = table_df['ncores'].astype(int)
         table_out = os.path.join(self.config.results_path, "table.csv")
         table_out = open(table_out, mode='w')
