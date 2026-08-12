@@ -1,0 +1,9 @@
+{
+  "yac_pak_version": "v0.1.1",
+  "yac_version": "v3.19.0",
+  "mpi_size": 8,
+  "trace_stride": 1,
+  "init_epoch_sec": 1784565982.038381338,
+  "wtime_ref_rank0": 0.001986942,
+  "flush_duration_s_rank0": 0.000029
+}
