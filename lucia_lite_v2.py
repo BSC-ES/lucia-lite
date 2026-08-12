@@ -76,6 +76,12 @@ def parse_args():
         help='full path to the directory where the data is stored'
         )
     parser.add_argument(
+        '--coupler',
+        choices=['oasis', 'yac'],
+        default='oasis',
+        help='coupler trace format (default: oasis)'
+        )
+    parser.add_argument(
         'method',
         type=str,
         help='method used (average or minmax)'
@@ -103,6 +109,13 @@ def parse_args():
         nargs='*',
         default=[],
         help='List of components to ignore for the analysis (e.g., "AMIPFORC" "RNFMAP" "ctm5mp" "lpjg" "oceanx" "xios.x" "ATMIFS")'
+        )
+    parser.add_argument(
+        '--component_nthreads',
+        nargs='*',
+        default=[],
+        metavar='COMPONENT=THREADS',
+        help='YAC thread-count overrides (e.g., "ocean=2" "atmos=4")'
         )
     parser.add_argument(
         '--toy_model',

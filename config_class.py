@@ -13,9 +13,14 @@
 # You should have received a copy of the GNU General Public License
 # along with Auto LB Workflow. If not, see <http://www.gnu.org/licenses/>.
 
-import os
+import csv
 import glob
+import json
+import os
+import re
 import sys
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 
 # Class to hold the configuration of the script
@@ -23,6 +28,13 @@ class LuciaConfig:
     def __init__(self, args):
         self.lucia_version = None
         self.number_of_components = 0
+        self.coupler = getattr(args, 'coupler', 'oasis')
+        self.component_nthreads = self._parse_component_nthreads(
+            getattr(args, 'component_nthreads', []))
+        self.yac_component_files = {}
+        self.yac_file_metadata = {}
+        self.yac_metadata = {}
+        self.yac_datetime_origin = None
         # Paths
         self.data_path = os.path.normpath(args.data_path)
         self.results_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_lite_results")))
@@ -34,34 +46,219 @@ class LuciaConfig:
         self.num_ts_print = args.num_ts_print
         self.components_to_ignore = args.components_to_ignore
 
+    @staticmethod
+    def _parse_component_nthreads(overrides):
+        parsed = {}
+        for override in overrides:
+            component, separator, value = override.partition('=')
+            if not separator or not component or not value:
+                sys.exit("\nERROR: component_nthreads values must use COMPONENT=THREADS.")
+            if component in parsed:
+                sys.exit("\nERROR: duplicate component_nthreads override for %s." % component)
+            try:
+                threads = int(value)
+            except ValueError:
+                sys.exit("\nERROR: thread count for %s must be a positive integer." % component)
+            if threads <= 0:
+                sys.exit("\nERROR: thread count for %s must be a positive integer." % component)
+            parsed[component] = threads
+        return parsed
 
-    # Check if the data_path is correct by checking lucia.??.000000 or timeline_*.nc files Return an error if no data
-    # is found. If data is found, return the version of lucia used and the number of components
+    # Check that data_path contains input for the selected coupler and discover components.
     def check_data_path_get_lucia_version(self):
-        # Check if data_path exists. If not, rise an error, show current path and exit
         if not os.path.exists(self.data_path):
             sys.exit("\nERROR: data_path does not exist. Check the path and try again.")
+        if not os.path.isdir(self.data_path):
+            sys.exit("\nERROR: data_path must be a directory.")
 
-        # Check if data_path contains lucia.??.000000 or timeline_*.nc files
+        if self.coupler == 'yac':
+            self._check_yac_data_path()
+        else:
+            self._check_oasis_data_path()
+
+    def _check_oasis_data_path(self):
+        if self.component_nthreads:
+            sys.exit("\nERROR: component_nthreads is only supported with --coupler yac.")
+
         lucia_files = glob.glob(os.path.join(self.data_path, "lucia.??.000000"))
         timeline_files = glob.glob(os.path.join(self.data_path, "timeline_*.nc"))
 
-        # If fewer than 2 components are found, rise an error and exit
         if len(lucia_files) < 2 and len(timeline_files) < 2:
             sys.exit("\nERROR: data_path does not contain lucia.??.000000 or timeline_*.nc files. "
                      "Check the path and try again.")
 
-        # If enough lucia.??.000000 files are found, return lucia_version = 1
         if len(lucia_files) >= 2:
             self.lucia_version = 1
             self.number_of_components = len(lucia_files)
-
-        # TODO: Default is lucia_v2
-        # If only enough timeline_* netCDF files found, return lucia_version = 2
         elif len(timeline_files) >= 2:
             self.lucia_version = 2
             self.number_of_components = len(timeline_files)
 
+    def _check_yac_data_path(self):
+        metadata_path = os.path.join(self.data_path, 'trace_metadata.json')
+        if not os.path.isfile(metadata_path):
+            trace_sets = glob.glob(os.path.join(self.data_path, '*', 'trace_metadata.json'))
+            if len(trace_sets) == 1:
+                sys.exit("\nERROR: YAC data_path must be the trace-set directory. Try: %s"
+                         % os.path.dirname(trace_sets[0]))
+            sys.exit("\nERROR: YAC data_path must contain trace_metadata.json.")
+
+        try:
+            with open(metadata_path) as metadata_file:
+                metadata = json.load(metadata_file, parse_float=Decimal)
+        except (OSError, ValueError) as error:
+            sys.exit("\nERROR: could not read YAC trace_metadata.json: %s" % error)
+
+        required_metadata = {'yac_pak_version', 'yac_version', 'mpi_size', 'trace_stride', 'init_epoch_sec'}
+        missing_metadata = required_metadata - set(metadata)
+        if missing_metadata:
+            sys.exit("\nERROR: YAC trace_metadata.json is missing: %s"
+                     % ', '.join(sorted(missing_metadata)))
+        if metadata['yac_pak_version'] != 'v0.1.1':
+            sys.exit("\nERROR: unsupported YAC trace format %s; expected v0.1.1."
+                     % metadata['yac_pak_version'])
+        try:
+            mpi_size = int(metadata['mpi_size'])
+            trace_stride = int(metadata['trace_stride'])
+            init_epoch = Decimal(metadata['init_epoch_sec'])
+        except (InvalidOperation, TypeError, ValueError):
+            sys.exit("\nERROR: invalid numeric value in YAC trace_metadata.json.")
+        if mpi_size <= 0:
+            sys.exit("\nERROR: YAC mpi_size must be a positive integer.")
+        if not init_epoch.is_finite():
+            sys.exit("\nERROR: YAC init_epoch_sec must be finite.")
+        if trace_stride != 1:
+            sys.exit("\nERROR: YAC trace_stride must be 1 to derive complete process counts.")
+
+        input_files = sorted(glob.glob(os.path.join(self.data_path, '*_r*.csv')))
+        if len(input_files) != mpi_size:
+            sys.exit("\nERROR: expected %d YAC rank CSV files, found %d."
+                     % (mpi_size, len(input_files)))
+
+        required_columns = {
+            'rank', 'field', 'component', 'grid', 'type', 'put_idx',
+            'datetime', 'action', 'tstart', 'tend', 'duration'
+        }
+        component_files = {}
+        file_metadata = {}
+        found_ranks = set()
+        coupled_components = set()
+        datetimes = []
+
+        for input_file in input_files:
+            match = re.fullmatch(r'(.+)_r(\d+)\.csv', os.path.basename(input_file))
+            if not match:
+                sys.exit("\nERROR: invalid YAC rank filename: %s" % os.path.basename(input_file))
+            filename_component, filename_rank = match.group(1), int(match.group(2))
+            comments = {}
+            table_lines = []
+            with open(input_file, newline='') as trace_file:
+                for line in trace_file:
+                    if line.startswith('#'):
+                        key, separator, value = line[1:].strip().partition('=')
+                        if separator:
+                            comments[key] = value
+                    else:
+                        table_lines.append(line)
+
+            required_comments = {
+                'yac_pak_version', 'wtime_ref', 'epoch_ref', 'flush_duration_s', 'trace_stride'
+            }
+            missing_comments = required_comments - set(comments)
+            if missing_comments:
+                sys.exit("\nERROR: %s is missing trace metadata: %s"
+                         % (os.path.basename(input_file), ', '.join(sorted(missing_comments))))
+            if comments['yac_pak_version'] != metadata['yac_pak_version']:
+                sys.exit("\nERROR: inconsistent yac_pak_version in %s." % os.path.basename(input_file))
+            try:
+                file_stride = int(comments['trace_stride'])
+                wtime_ref = Decimal(comments['wtime_ref'])
+                epoch_ref = Decimal(comments['epoch_ref'])
+                flush_duration = Decimal(comments['flush_duration_s'])
+            except (InvalidOperation, TypeError, ValueError):
+                sys.exit("\nERROR: invalid rank metadata in %s." % os.path.basename(input_file))
+            if not all(value.is_finite() for value in (wtime_ref, epoch_ref, flush_duration)):
+                sys.exit("\nERROR: non-finite rank metadata in %s." % os.path.basename(input_file))
+            if file_stride != trace_stride:
+                sys.exit("\nERROR: inconsistent trace_stride in %s." % os.path.basename(input_file))
+
+            reader = csv.DictReader(table_lines, delimiter='\t')
+            if reader.fieldnames is None or required_columns - set(reader.fieldnames):
+                missing = required_columns - set(reader.fieldnames or [])
+                sys.exit("\nERROR: %s is missing columns: %s"
+                         % (os.path.basename(input_file), ', '.join(sorted(missing))))
+            rows = list(reader)
+            if not rows:
+                sys.exit("\nERROR: YAC rank file is empty: %s" % os.path.basename(input_file))
+
+            try:
+                content_ranks = {int(row['rank']) for row in rows}
+            except ValueError:
+                sys.exit("\nERROR: invalid rank value in %s." % os.path.basename(input_file))
+            if content_ranks != {filename_rank}:
+                sys.exit("\nERROR: filename/content rank mismatch in %s." % os.path.basename(input_file))
+            if filename_rank in found_ranks:
+                sys.exit("\nERROR: duplicate YAC trace for rank %d." % filename_rank)
+            found_ranks.add(filename_rank)
+
+            components = {row['component'] for row in rows if row['component']}
+            if components != {filename_component}:
+                sys.exit("\nERROR: filename/content component mismatch in %s."
+                         % os.path.basename(input_file))
+
+            for row in rows:
+                if row['type'] not in {'GET', 'PUT', 'MAP'}:
+                    continue
+                coupled_components.add(filename_component)
+                if not row['datetime']:
+                    sys.exit("\nERROR: missing coupling datetime in %s." % os.path.basename(input_file))
+                try:
+                    datetimes.append(datetime.fromisoformat(row['datetime']))
+                    timer_start = Decimal(row['tstart'])
+                    timer_stop = Decimal(row['tend'])
+                    duration = Decimal(row['duration'])
+                except (InvalidOperation, TypeError, ValueError):
+                    sys.exit("\nERROR: invalid YAC coupling value in %s." % os.path.basename(input_file))
+                if not timer_start.is_finite() or not timer_stop.is_finite() or not duration.is_finite():
+                    sys.exit("\nERROR: non-finite YAC coupling value in %s." % os.path.basename(input_file))
+                if timer_stop < timer_start or duration < 0:
+                    sys.exit("\nERROR: negative YAC coupling duration in %s." % os.path.basename(input_file))
+                if abs((timer_stop - timer_start) - duration) > Decimal('0.000000001'):
+                    sys.exit("\nERROR: inconsistent YAC coupling duration in %s."
+                             % os.path.basename(input_file))
+
+            component_files.setdefault(filename_component, []).append(input_file)
+            file_metadata[input_file] = {'epoch_ref': epoch_ref}
+
+        expected_ranks = set(range(mpi_size))
+        if found_ranks != expected_ranks:
+            missing_ranks = expected_ranks - found_ranks
+            sys.exit("\nERROR: incomplete YAC trace; missing ranks: %s"
+                     % ', '.join(str(rank) for rank in sorted(missing_ranks)))
+        if len(component_files) < 2:
+            sys.exit("\nERROR: YAC trace must contain at least two components.")
+        if not datetimes:
+            sys.exit("\nERROR: YAC trace does not contain GET, PUT, or MAP events.")
+        if len(coupled_components) < 2:
+            sys.exit("\nERROR: YAC trace must contain coupling events for at least two components.")
+
+        unknown_overrides = set(self.component_nthreads) - set(component_files)
+        if unknown_overrides:
+            sys.exit("\nERROR: component_nthreads contains unknown YAC components: %s"
+                     % ', '.join(sorted(unknown_overrides)))
+
+        self.lucia_version = 3
+        self.number_of_components = len(component_files)
+        self.yac_component_files = {
+            component: sorted(files) for component, files in sorted(component_files.items())
+        }
+        self.yac_file_metadata = file_metadata
+        self.yac_metadata = metadata
+        self.yac_metadata['init_epoch_sec'] = init_epoch
+        try:
+            self.yac_datetime_origin = min(datetimes)
+        except TypeError:
+            sys.exit("\nERROR: YAC coupling datetimes use inconsistent timezones.")
 
 
     # Create directories where outputs will be stored. Skip if they already exist
@@ -74,8 +271,9 @@ class LuciaConfig:
         # Print the current path
         print("The current path is: %s" % os.getcwd())
 
-        # Print the version of lucia used
-        print("Lucia version: %s" % self.lucia_version)
+        # Print the selected coupler and input reader
+        print("Coupler: %s" % self.coupler)
+        print("Lucia reader version: %s" % self.lucia_version)
 
         # Print the number of components
         print("Number of components: %d" % self.number_of_components)

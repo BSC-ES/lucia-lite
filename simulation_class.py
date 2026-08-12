@@ -217,8 +217,13 @@ class Simulation:
             component.get_info_coupling_steps(self.ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending)
 
     def get_component_dependencies(self):
-        # (self.coupled_component_names, field_frames, final_field_results, all_component_dependencies, total_dependencies)
+        # YAC traces do not identify the counterpart component for an event.
         self.dependency_metrics = {}
+        if self.config.coupler == 'yac':
+            print("WARNING: YAC traces do not contain counterpart components; skipping dependency inference.")
+            return
+
+        # (self.coupled_component_names, field_frames, final_field_results, all_component_dependencies, total_dependencies)
         for component in self.coupled_components:
             other_components = [x for x in self.coupled_components if x.name not in component.name]
             frames = []

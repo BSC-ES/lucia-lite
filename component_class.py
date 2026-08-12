@@ -100,9 +100,10 @@ class Component:
         data_readers = {
             1: self.read_from_ascii,
             2: self.read_from_netcdf,
+            3: self.read_from_yac,
         }
         if self.config.lucia_version not in data_readers:
-            sys.exit("\nERROR: lucia_version=%d not valid. Should be 1 or 2. Data_reader could not be set!"
+            sys.exit("\nERROR: lucia_version=%d not valid. Data reader could not be set!"
                      % self.config.lucia_version)
 
         # Call the data reader
@@ -170,6 +171,74 @@ class Component:
         # Rename kind column values SN to PUT, RC to GET
         self.fields.kind.replace({'SN': 'PUT', 'RC': 'GET'}, inplace=True)
 
+    def read_from_yac(self):
+        component_names = sorted(self.config.yac_component_files)
+        try:
+            self.name = component_names[self.component_number - 1]
+        except IndexError:
+            raise ValueError("YAC component with id {} not found.".format(self.component_number))
+
+        frames = []
+        init_epoch = self.config.yac_metadata['init_epoch_sec']
+        for input_file in self.config.yac_component_files[self.name]:
+            frame = pd.read_csv(input_file, sep='\t', comment='#')
+            frame = frame[frame['type'].isin(['GET', 'PUT', 'MAP'])].copy()
+            if frame.empty:
+                continue
+
+            epoch_ref = self.config.yac_file_metadata[input_file]['epoch_ref']
+            clock_offset = float(epoch_ref - init_epoch)
+            frame['tstart'] = frame['tstart'].astype(float) + clock_offset
+            frame['tend'] = frame['tend'].astype(float) + clock_offset
+            timestamps = pd.to_datetime(frame['datetime'], errors='raise')
+            frame['tsid'] = (timestamps - pd.Timestamp(self.config.yac_datetime_origin)).dt.total_seconds()
+            if np.allclose(frame['tsid'], np.round(frame['tsid'])):
+                frame['tsid'] = frame['tsid'].round().astype(int)
+
+            frame.rename(columns={
+                'rank': 'process_id',
+                'field': 'field_id',
+                'type': 'action',
+                'action': 'yac_action',
+                'tstart': 'timer_strt',
+                'tend': 'timer_stop',
+            }, inplace=True)
+            frames.append(frame)
+
+        if not frames:
+            self.data = pd.DataFrame(columns=[
+                'process_id', 'field_id', 'action', 'timer_strt', 'timer_stop', 'tsid'
+            ])
+            self.fields = pd.DataFrame(columns=[
+                'action', 'field_id', 'destination_component', 'fields'
+            ])
+            self.nproc = len(self.config.yac_component_files[self.name])
+            self.ts_ids = np.array([])
+            self.number_ts = 0
+            return
+
+        self.data = pd.concat(frames, axis=0, ignore_index=True)
+        self.data.sort_values('timer_strt', inplace=True)
+        self.data.reset_index(drop=True, inplace=True)
+        self.nproc = len(self.config.yac_component_files[self.name])
+        self.nthreads = self.config.component_nthreads.get(self.name, 1)
+        self.ts_ids = np.sort(self.data['tsid'].dropna().unique())
+        self.number_ts = len(self.ts_ids)
+
+        self.fields = self.data[['action', 'field_id']].drop_duplicates().copy()
+        self.fields['destination_component'] = np.nan
+        self.fields['fields'] = np.nan
+
+        if not self.data['action'].eq('MAP').any():
+            print("WARNING: YAC component %s has no MAP events; interpo_time is reported as 0."
+                  % self.name)
+        if self.name not in self.config.component_nthreads:
+            print("WARNING: YAC component %s has no thread metadata; assuming nthreads=1."
+                  % self.name)
+
+        print("Component %s has id %s, %d fields, %d coupling steps, and %d processes" %
+              (self.name, self.id, len(self.fields), self.number_ts, self.nproc))
+
     def read_from_netcdf(self):
         # Get the names of the components used by exploring the number of files that start with "timeline_" in the
         # data_path
@@ -236,7 +305,9 @@ class Component:
     # Ignore irregular ts from the initialization and finalization of the execution
     def delete_init_end_ts(self, first_ts_id, last_ts_id):
         self.data = self.data[self.data.tsid.between(first_ts_id, last_ts_id)]
-        self.ts_ids = self.data.tsid.unique()
+        self.ts_ids = self.data.tsid.dropna().unique()
+        if self.config.coupler == 'yac':
+            self.ts_ids = np.sort(self.ts_ids)
         self.number_ts = len(self.ts_ids)
 
     def update_timers_after_deleting_init_end_ts(self, first_simulation_timestamp):
