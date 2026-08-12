@@ -90,13 +90,11 @@ The sample has enough data to produce the same `table.csv` schema and all rows u
 
 Without these assumptions, a semantically equivalent table cannot be generated: interpolation cannot be separated from GET/PUT, and actual core counts cannot be known for threaded components. The missing destination component does not affect `table.csv`, but it prevents reliable dependency reports/plots.
 
-## Decisions required before implementation
+## Confirmed implementation decisions
 
-Recommended defaults are listed first.
-
-1. **Interpolation:** emit numeric zero and a clear warning such as `YAC trace has no MAP events; interpo_time is reported as 0`. Do not redistribute GET/PUT time without evidence from the trace producer. Alternative: extend the YAC trace format to expose MAP/interpolation events before implementing production support.
-2. **Threads:** default each YAC component to one thread and add an optional repeatable override, for example `--component_nthreads ocean=2 atmos=4`. Validate positive integers and unknown/duplicate component names. Alternative: require the trace producer to add per-component thread metadata.
-3. **Launcher tracking:** import a maintained launcher into this repository (recommended), then deploy or symlink `/home/bsc/bsc335617/lucia/post_lucia.sh` to the tracked copy. Alternative: keep the launcher external, but its required `--coupler yac` update cannot be tracked by this branch.
+1. **Interpolation:** emit numeric zero and a clear warning such as `YAC trace has no MAP events; interpo_time is reported as 0`. Do not redistribute GET/PUT time without evidence from the trace producer.
+2. **Threads:** default each YAC component to one thread and add an optional repeatable override, for example `--component_nthreads ocean=2 atmos=4`. Validate positive integers and unknown/duplicate component names.
+3. **Launcher tracking:** import a maintained launcher into this repository, then deploy or symlink `/home/bsc/bsc335617/lucia/post_lucia.sh` to the tracked copy.
 
 ## Implementation steps
 
@@ -186,7 +184,7 @@ Test:
 
 ### 6. Integrate the launcher and documentation
 
-After resolving launcher ownership:
+Import and deploy the launcher as confirmed above:
 
 - Track the maintained `post_lucia.sh` source or clearly separate a tracked generic launcher from site-local paths.
 - Make the launcher accept/forward `--coupler`, rather than hard-coding YAC in Python.
