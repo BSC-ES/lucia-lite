@@ -69,3 +69,16 @@ external trace analysis. The current Lucia table reader intentionally uses the
 raw per-rank files, keeps GET/PUT as waiting/sending, reports no interpolation
 when no MAP events are traced, assumes one thread unless overridden, and does
 not yet infer dependency reports from the YAML or `pair_id` metadata.
+
+The second YAC PAK v0.1.2 example was also analyzed successfully:
+
+```text
+/home/bsc/bsc335617/lucia/yac_data/YAC-PAK-example-traces/sap0006_dolpung_R2B8-R2B9_532ranks
+```
+
+This trace contains all 532 rank files: 48 `atm` ranks and 484 `oce` ranks.
+It has 1,152 atmosphere timestamps and 288 ocean timestamps over one
+simulated day. Its output is at
+`sap0006_dolpung_R2B8-R2B9_532ranks/lucia_lite_results/table.csv`.
+The processed report confirms Lucia's GET/PUT averages after division by the
+number of ranks.
