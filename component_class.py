@@ -318,22 +318,27 @@ class Component:
         self.data['timer_stop'] = self.data['timer_stop'] - first_simulation_timestamp #self.data['process_id'].map(self.base_times)
 
     def get_info_coupling_steps(self, ts_ids_to_study, acc_time_waiting, acc_time_interpo, acc_time_sending):
-        # Get info by coupling step
-        start_ts = self.data[self.data.tsid <= ts_ids_to_study[-1]].groupby(['tsid']).timer_strt.min()
-        num_ts_found = len(start_ts)
-        if len(start_ts) < 2:
+        # Components may couple at different frequencies. Prefer the global
+        # selection, but fall back to this component's own first timesteps when
+        # the selection contains fewer than two events for this component.
+        selected_ts = self.data[self.data.tsid.isin(ts_ids_to_study)].groupby(['tsid']).timer_strt.min()
+        if len(selected_ts) < 2:
+            own_ts = self.ts_ids[:max(2, len(ts_ids_to_study))]
+            selected_ts = self.data[self.data.tsid.isin(own_ts)].groupby(['tsid']).timer_strt.min()
+        if len(selected_ts) < 2:
             sys.exit("\nERROR: Component %s does not have enough information to provide the detailed analysis per "
-                     "coupling step.\nTry increasing the 'num_ts_print' or adding this component to the list "
-                     "'components_to_ignore'" % self.name)
-        ts_total_time = start_ts.iloc[1:num_ts_found].values - start_ts.iloc[0:num_ts_found - 1]
-        ts_lengths = ts_total_time - (acc_time_waiting.loc[ts_total_time.index] +
-                                      acc_time_interpo.loc[ts_total_time.index] +
-                                      acc_time_sending.loc[ts_total_time.index])
-        self.timestep_results = pd.concat([ts_lengths, acc_time_waiting.loc[ts_total_time.index],
-                                           acc_time_interpo.loc[ts_total_time.index],
-                                           acc_time_sending.loc[ts_total_time.index]], axis=1)
+                     "coupling step." % self.name)
+        ts_total_time = selected_ts.iloc[1:].values - selected_ts.iloc[:-1].values
+        ts_indices = selected_ts.index[:-1]
+        ts_lengths = ts_total_time - (acc_time_waiting.loc[ts_indices] +
+                                      acc_time_interpo.loc[ts_indices] +
+                                      acc_time_sending.loc[ts_indices])
+        self.timestep_results = pd.concat([pd.Series(ts_lengths, index=ts_indices),
+                                           acc_time_waiting.loc[ts_indices],
+                                           acc_time_interpo.loc[ts_indices],
+                                           acc_time_sending.loc[ts_indices]], axis=1)
         self.timestep_results.columns = ["Component", "Waiting", "Interpolation", "Sending"]
-        common_idx = pd.DataFrame(0, index=ts_total_time.index, columns=self.timestep_results.columns)
+        common_idx = pd.DataFrame(0, index=ts_indices, columns=self.timestep_results.columns)
         self.timestep_results = common_idx.add(self.timestep_results, fill_value=0)
 
     def compute_metrics(self, coupled_execution_time, coupled_execution_cost, simulation_length):

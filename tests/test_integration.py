@@ -59,6 +59,12 @@ class LuciaIntegrationTests(unittest.TestCase):
     def copy_yac_fixture(self, destination):
         shutil.copytree(YAC_FIXTURE, destination)
 
+    def copy_nested_yac_fixture(self, destination):
+        raw = destination / 'raw'
+        shutil.copytree(YAC_FIXTURE, raw)
+        for trace_file in raw.iterdir():
+            trace_file.write_text(trace_file.read_text().replace('v0.1.1', 'v0.1.2'))
+
     def copy_oasis_fixture(self, destination):
         destination.mkdir()
         for timeline in OASIS_FIXTURE.glob('timeline_*.nc'):
@@ -103,6 +109,16 @@ class LuciaIntegrationTests(unittest.TestCase):
             self.assertEqual((rows['Coupled']['nproc'], rows['Coupled']['number_ts']), ('8', '9'))
             self.assertEqual(rows['atmos']['interpo_time'], '0.000')
             self.assertEqual(rows['ocean']['interpo_time'], '0.000')
+
+    def test_yac_v012_dataset_root_uses_raw_subdirectory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data_path = Path(temporary) / 'trace-set'
+            self.copy_nested_yac_fixture(data_path)
+            result = self.run_lucia(data_path, coupler='yac')
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertTrue((data_path / 'lucia_lite_results' / 'table.csv').is_file())
+            self.assertFalse((data_path / 'raw' / 'lucia_lite_results').exists())
 
     def test_yac_normalization_and_metric_aggregation(self):
         config = LuciaConfig(make_args(YAC_FIXTURE))

@@ -53,40 +53,41 @@ Find more information and some output examples in the [documentation](https://ea
 
 ## YAC traces
 
-Use `--coupler yac` with a direct YAC trace-set directory containing
-`trace_metadata.json` and one `*_rN.csv` file per MPI rank:
+Use `--coupler yac` with a YAC PAK trace set. Lucia accepts either a flat
+trace directory containing `trace_metadata.json` and the rank CSV files, or a
+YAC PAK dataset root containing those files in `raw/`. The `processed/` and
+`converted/` directories are optional and are not required for the Lucia
+metrics.
 
-```bash
-python lucia_lite_v2.py \
-  --coupler yac \
-  --data_path /path/to/traces_TIMESTAMP_N8_v0.1.1 \
-  average 0 0 4 \
-  --generate_plots false
-```
-
-The output remains `/path/to/trace-set/lucia_lite_results/table.csv` with the
-same columns as OASIS output. YAC GET and PUT events map to Lucia waiting and
-sending times. Current YAC traces do not expose MAP/interpolation events, so
-`interpo_time` is reported as zero with a warning.
-
-YAC traces also lack component thread counts. Lucia defaults to one thread per
-process; override known values when needed:
-
-```bash
---component_nthreads ocean=2 atmos=4
-```
-
-Only complete traces with `trace_stride=1` are supported. YAC traces do not
-identify counterpart components, so dependency inference is skipped.
-
-The tracked launcher accepts the same selection:
+For example, with the YAC PAK v0.1.2 ICON example:
 
 ```bash
 ./post_lucia.sh \
   --coupler yac \
-  --data-path /path/to/traces_TIMESTAMP_N8_v0.1.1 \
-  --component-nthreads ocean=2
+  --data-path /path/to/coupledR2B4_levante_atm-oce_128ranks
 ```
 
-Run `./post_lucia.sh --help` for launcher options. Omitting `--coupler` keeps
-the existing OASIS behavior.
+The output is written to
+`/path/to/coupledR2B4_levante_atm-oce_128ranks/lucia_lite_results/table.csv`.
+YAC PAK v0.1.1 and v0.1.2 are supported. In v0.1.2, `mpi_size` is the MPI
+world size; some non-component ranks may not have a rank CSV, so component
+process counts are derived from the observed component files with a warning.
+
+YAC GET and PUT events map to Lucia waiting and sending times. MAP events are
+used for interpolation when present. UPDATE, lifecycle, and REGION events are
+ignored. The supplied YAC PAK examples have no distinct MAP events, so
+`interpo_time` is reported as zero with a warning.
+
+YAC traces do not expose component thread counts. Lucia defaults to one thread
+per process; override known values when needed:
+
+```bash
+--component-nthreads ocean=2 atmos=4
+```
+
+Complete per-component traces with `trace_stride=1` are required to derive
+process counts. Components may have different coupling frequencies; each
+component's `number_ts` is reported separately and the coupled row uses the
+union of their coupling timestamps. Counterpart/dependency inference is not
+yet derived from `coupling_config.yaml`, so YAC dependency reports remain
+empty.

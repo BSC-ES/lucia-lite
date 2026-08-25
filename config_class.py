@@ -35,6 +35,7 @@ class LuciaConfig:
         self.yac_file_metadata = {}
         self.yac_metadata = {}
         self.yac_datetime_origin = None
+        self.yac_trace_path = None
         # Paths
         self.data_path = os.path.normpath(args.data_path)
         self.results_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_lite_results")))
@@ -95,13 +96,22 @@ class LuciaConfig:
             self.number_of_components = len(timeline_files)
 
     def _check_yac_data_path(self):
-        metadata_path = os.path.join(self.data_path, 'trace_metadata.json')
+        # A YAC PAK dataset may be passed directly or as a parent directory
+        # containing its raw/ trace files. Keep data_path as the output root.
+        trace_path = self.data_path
+        metadata_path = os.path.join(trace_path, 'trace_metadata.json')
         if not os.path.isfile(metadata_path):
-            trace_sets = glob.glob(os.path.join(self.data_path, '*', 'trace_metadata.json'))
-            if len(trace_sets) == 1:
-                sys.exit("\nERROR: YAC data_path must be the trace-set directory. Try: %s"
-                         % os.path.dirname(trace_sets[0]))
-            sys.exit("\nERROR: YAC data_path must contain trace_metadata.json.")
+            raw_path = os.path.join(self.data_path, 'raw')
+            raw_metadata_path = os.path.join(raw_path, 'trace_metadata.json')
+            if os.path.isfile(raw_metadata_path):
+                trace_path = raw_path
+                metadata_path = raw_metadata_path
+            else:
+                trace_sets = glob.glob(os.path.join(self.data_path, '*', 'trace_metadata.json'))
+                if len(trace_sets) == 1:
+                    sys.exit("\nERROR: YAC data_path must be the trace-set directory or dataset root. Try: %s"
+                             % os.path.dirname(trace_sets[0]))
+                sys.exit("\nERROR: YAC data_path must contain trace_metadata.json or raw/trace_metadata.json.")
 
         try:
             with open(metadata_path) as metadata_file:
@@ -114,9 +124,10 @@ class LuciaConfig:
         if missing_metadata:
             sys.exit("\nERROR: YAC trace_metadata.json is missing: %s"
                      % ', '.join(sorted(missing_metadata)))
-        if metadata['yac_pak_version'] != 'v0.1.1':
-            sys.exit("\nERROR: unsupported YAC trace format %s; expected v0.1.1."
-                     % metadata['yac_pak_version'])
+        supported_versions = {'v0.1.1', 'v0.1.2'}
+        if metadata['yac_pak_version'] not in supported_versions:
+            sys.exit("\nERROR: unsupported YAC trace format %s; expected one of %s."
+                     % (metadata['yac_pak_version'], ', '.join(sorted(supported_versions))))
         try:
             mpi_size = int(metadata['mpi_size'])
             trace_stride = int(metadata['trace_stride'])
@@ -130,10 +141,18 @@ class LuciaConfig:
         if trace_stride != 1:
             sys.exit("\nERROR: YAC trace_stride must be 1 to derive complete process counts.")
 
-        input_files = sorted(glob.glob(os.path.join(self.data_path, '*_r*.csv')))
+        input_files = sorted(glob.glob(os.path.join(trace_path, '*_r*.csv')))
+        if not input_files:
+            sys.exit("\nERROR: YAC trace directory contains no rank CSV files.")
+        # v0.1.2 records the MPI world size. The example dataset deliberately
+        # has no YAC file for two non-component world ranks, so component
+        # process counts are derived from the observed rank files.
         if len(input_files) != mpi_size:
-            sys.exit("\nERROR: expected %d YAC rank CSV files, found %d."
-                     % (mpi_size, len(input_files)))
+            if metadata['yac_pak_version'] == 'v0.1.1':
+                sys.exit("\nERROR: expected %d YAC rank CSV files, found %d."
+                         % (mpi_size, len(input_files)))
+            print("WARNING: YAC metadata declares %d MPI ranks but %d rank CSV files were found; "
+                  "using observed component ranks." % (mpi_size, len(input_files)))
 
         required_columns = {
             'rank', 'field', 'component', 'grid', 'type', 'put_idx',
@@ -201,6 +220,9 @@ class LuciaConfig:
                 sys.exit("\nERROR: duplicate YAC trace for rank %d." % filename_rank)
             found_ranks.add(filename_rank)
 
+            if filename_rank not in set(range(mpi_size)):
+                sys.exit("\nERROR: rank %d in %s is outside mpi_size=%d."
+                         % (filename_rank, os.path.basename(input_file), mpi_size))
             components = {row['component'] for row in rows if row['component']}
             if components != {filename_component}:
                 sys.exit("\nERROR: filename/content component mismatch in %s."
@@ -230,11 +252,6 @@ class LuciaConfig:
             component_files.setdefault(filename_component, []).append(input_file)
             file_metadata[input_file] = {'epoch_ref': epoch_ref}
 
-        expected_ranks = set(range(mpi_size))
-        if found_ranks != expected_ranks:
-            missing_ranks = expected_ranks - found_ranks
-            sys.exit("\nERROR: incomplete YAC trace; missing ranks: %s"
-                     % ', '.join(str(rank) for rank in sorted(missing_ranks)))
         if len(component_files) < 2:
             sys.exit("\nERROR: YAC trace must contain at least two components.")
         if not datetimes:
@@ -249,6 +266,7 @@ class LuciaConfig:
 
         self.lucia_version = 3
         self.number_of_components = len(component_files)
+        self.yac_trace_path = trace_path
         self.yac_component_files = {
             component: sorted(files) for component, files in sorted(component_files.items())
         }

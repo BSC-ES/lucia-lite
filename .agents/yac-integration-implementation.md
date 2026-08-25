@@ -15,7 +15,7 @@ Executed with `/home/bsc/bsc335617/.conda/envs/lucia/bin/python`:
 python -m unittest discover -s tests -v
 ```
 
-All seven integration tests pass. Coverage includes:
+All eight integration tests pass. Coverage includes:
 
 - Existing OASIS default and explicit `--coupler oasis` table baselines.
 - YAC parsing, timestamp normalization, and GET/PUT metric aggregation.
@@ -38,3 +38,34 @@ It generated `lucia_lite_results/table.csv` with `atmos`, `ocean`, and `Coupled`
 - YAC traces have no thread metadata: one thread is assumed unless overridden.
 - YAC traces have no counterpart component: dependency inference is skipped.
 - Process counts require complete traces with `trace_stride=1`.
+
+## Real YAC PAK v0.1.2 validation
+
+The reader now accepts YAC PAK v0.1.2 datasets passed either as a flat raw
+trace directory or as a dataset root containing `raw/`. It also supports
+components with different coupling frequencies when preparing the optional
+detailed timestep data.
+
+Validated against:
+
+```text
+/home/bsc/bsc335617/lucia/yac_data/YAC-PAK-example-traces/coupledR2B4_levante_atm-oce_128ranks
+```
+
+The dataset declares `mpi_size=128` but contains 126 rank CSVs: 121 `atmo`
+ranks and 5 `ocean` ranks. Lucia warns about the world-size/file-count
+difference and derives component process counts from the observed files. The
+trace has 768 atmosphere timestamps and 96 ocean timestamps over almost four
+simulated days.
+
+Generated successfully:
+
+```text
+coupledR2B4_levante_atm-oce_128ranks/lucia_lite_results/table.csv
+```
+
+The processed/enriched files and `coupling_config.yaml` remain useful for
+external trace analysis. The current Lucia table reader intentionally uses the
+raw per-rank files, keeps GET/PUT as waiting/sending, reports no interpolation
+when no MAP events are traced, assumes one thread unless overridden, and does
+not yet infer dependency reports from the YAML or `pair_id` metadata.
