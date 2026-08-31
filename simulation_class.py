@@ -79,9 +79,11 @@ class Simulation:
     # Call the read methods for each component. Append the component to the list of components if not ignored
     def read_all_components(self):
         # Read data from each component
+        component_names = []
         for component_number in range(1, self.config.number_of_components + 1):
             component = Component(component_number, self.config, self.args)
             component.read_data()
+            component_names.append(component.name)
             is_ignored = component.name in self.config.components_to_ignore
             is_not_coupled = component.fields.empty
 
@@ -94,6 +96,8 @@ class Simulation:
                     self.coupled_components.append(component)
             else:
                 print("Component %s is ignored." % component.name)
+
+        self.config.validate_component_nthreads(component_names)
 
         # Get the number of components and their names
         self.number_coupled_components = len(self.coupled_components)

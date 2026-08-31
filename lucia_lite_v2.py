@@ -76,6 +76,14 @@ def parse_args():
         help='full path to the directory where the data is stored'
         )
     parser.add_argument(
+        '--component-nthreads', '--component_nthreads',
+        dest='component_nthreads',
+        nargs='*',
+        default=[],
+        metavar='COMPONENT=THREADS',
+        help='number of threads per process; unspecified components default to 1'
+        )
+    parser.add_argument(
         'method',
         type=str,
         help='method used (average or minmax)'

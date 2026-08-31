@@ -107,6 +107,7 @@ class Component:
 
         # Call the data reader
         data_readers[self.config.lucia_version]()
+        self.nthreads = self.config.component_nthreads.get(self.name, 1)
 
     def read_from_ascii(self):
         # First read from the master file only
@@ -186,8 +187,6 @@ class Component:
             if self.component_number == d.component_id:
                 component_found = True
                 self.name = name
-                if 'nthreads' in d.attrs:
-                    self.nthreads = int(d.attrs.get('nthreads', 1))
                 self.data = d.to_dataframe()
                 if self.args.toy_model == 'true':
                     self.nproc = d.sizes['toy_nprocs']

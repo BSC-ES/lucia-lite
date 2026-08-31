@@ -23,6 +23,8 @@ class LuciaConfig:
     def __init__(self, args):
         self.lucia_version = None
         self.number_of_components = 0
+        self.component_nthreads = self._parse_component_nthreads(
+            getattr(args, 'component_nthreads', []))
         # Paths
         self.data_path = os.path.normpath(args.data_path)
         self.results_path = os.path.abspath(os.path.normpath(os.path.join(self.data_path, "lucia_lite_results")))
@@ -33,6 +35,33 @@ class LuciaConfig:
         self.ignore_end_ts = args.ignore_end_ts
         self.num_ts_print = args.num_ts_print
         self.components_to_ignore = args.components_to_ignore
+
+
+    @staticmethod
+    def _parse_component_nthreads(overrides):
+        parsed = {}
+        for override in overrides:
+            component, separator, value = override.partition('=')
+            component = component.strip()
+            value = value.strip()
+            if not separator or not component or not value:
+                sys.exit("\nERROR: component_nthreads values must use COMPONENT=THREADS.")
+            if component in parsed:
+                sys.exit("\nERROR: duplicate component_nthreads override for %s." % component)
+            try:
+                threads = int(value)
+            except ValueError:
+                sys.exit("\nERROR: thread count for %s must be a positive integer." % component)
+            if threads <= 0:
+                sys.exit("\nERROR: thread count for %s must be a positive integer." % component)
+            parsed[component] = threads
+        return parsed
+
+    def validate_component_nthreads(self, component_names):
+        unknown = sorted(set(self.component_nthreads) - set(component_names))
+        if unknown:
+            sys.exit("\nERROR: component_nthreads contains unknown components: %s"
+                     % ', '.join(unknown))
 
 
     # Check if the data_path is correct by checking lucia.??.000000 or timeline_*.nc files Return an error if no data

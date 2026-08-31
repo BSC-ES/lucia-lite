@@ -49,4 +49,17 @@ them from the components_to_ignore variable.
 
 Results will be stored in **lucia_lite_results** and **lucia_lite_plots** subdirectories.
 
+Thread counts are not read from coupler performance files. Provide them externally
+with the `--component-nthreads` option (the legacy underscore spelling
+`--component_nthreads` is also accepted), for example:
+
+```bash
+python lucia_lite_v2.py --data_path /path/to/log/001 average 1 1 64 \
+  --component-nthreads OpenIFS=4 oceanx=1
+```
+
+Entries use the component names reported by the input data. Components without
+an entry default to one thread. The corresponding AutoLB configuration key is
+`component_nthreads`.
+
 Find more information and some output examples in the [documentation](https://earth.bsc.es/gitlab/es/lucia-alternative/-/blob/master/Final_lucia_lite_documentation.pdf).
