@@ -78,6 +78,8 @@ class ThreadMetadataTests(unittest.TestCase):
             ascii_component.read_data()
             self.assertEqual(ascii_component.name, 'ocean_component')
             self.assertEqual(ascii_component.nthreads, 2)
+            self.assertFalse(set(ascii_component.data['action']) & {'MPI_put', 'MPI_get', 'interpo'})
+            self.assertFalse(set(ascii_component.fields['kind']) & {'SN', 'RC'})
 
     def test_invalid_and_unknown_thread_values_are_rejected(self):
         with self.assertRaisesRegex(SystemExit, 'positive integer'):

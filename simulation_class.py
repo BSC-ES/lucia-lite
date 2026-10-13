@@ -21,7 +21,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 import math
-from component_class import Component
+if __package__:
+    from .component_class import Component
+else:
+    from component_class import Component
 
 
 # Attach a text label above each bar displaying its height.

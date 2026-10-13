@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lucia-lite"
+version = "0.1.0"
+description = "Performance accounting for coupled model timelines"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE.txt"]
+dependencies = ["numpy>=1.23", "pandas>=1.5", "xarray>=2023.1", "matplotlib>=3.6", "netCDF4>=1.6"]
+
+[project.scripts]
+lucia-lite = "lucia_lite.lucia_lite_v2:main"
+
+[tool.setuptools]
+packages = ["lucia_lite"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+lucia_lite = "."

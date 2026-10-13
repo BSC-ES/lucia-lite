@@ -25,7 +25,7 @@ import xarray as xr
 def read_csv(full_name):
     return pd.read_csv(full_name,
                        names=["balance", "tsid", "field_id", "order", "action", "time"],
-                       delim_whitespace=True,
+                       sep=r"\s+",
                        dtype={'tsid': str, 'field_id': str, 'order': str, 'action': str, 'time': float}).iloc[:, 1:]
 
 
@@ -112,7 +112,7 @@ class Component:
     def read_from_ascii(self):
         # First read from the master file only
         master_file_name = "lucia." + self.id + ".000000"
-        file_name = glob.glob1(self.config.data_path, master_file_name)[0]
+        file_name = glob.glob(master_file_name, root_dir=self.config.data_path)[0]
         full_name = os.path.join(self.config.data_path, file_name)
         df_master = read_csv(full_name)
         self.name = df_master.iloc[1, 1]
@@ -125,7 +125,7 @@ class Component:
         print("\nReading %s: " % self.name, end='')
         list_of_data = []
         file_names = "lucia." + self.id + ".*"
-        input_files = glob.glob1(self.config.data_path, file_names)
+        input_files = glob.glob(file_names, root_dir=self.config.data_path)
         input_files.sort()
         num_files_cpl = 0
         num_files_to_read = len(input_files)
@@ -152,7 +152,7 @@ class Component:
                 data_df = data_df.sort_values(by='timer_strt').reset_index(drop=True)
 
                 # Substitute the action column with the kind column
-                data_df['action'].replace({'MPI_put': 'PUT', 'MPI_get': 'GET', 'interpo': 'MAP'}, inplace=True)
+                data_df['action'] = data_df['action'].replace({'MPI_put': 'PUT', 'MPI_get': 'GET', 'interpo': 'MAP'})
 
                 # Add the process_id column
                 data_df['process_id'] = process_id
@@ -169,7 +169,7 @@ class Component:
 
         # Format the fields dataframe
         # Rename kind column values SN to PUT, RC to GET
-        self.fields.kind.replace({'SN': 'PUT', 'RC': 'GET'}, inplace=True)
+        self.fields['kind'] = self.fields['kind'].replace({'SN': 'PUT', 'RC': 'GET'})
 
     def read_from_netcdf(self):
         # Get the names of the components used by exploring the number of files that start with "timeline_" in the

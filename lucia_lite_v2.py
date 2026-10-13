@@ -19,8 +19,12 @@ import argparse
 import os
 import time
 import sys
-from config_class import LuciaConfig
-from simulation_class import Simulation
+if __package__:
+    from .config_class import LuciaConfig
+    from .simulation_class import Simulation
+else:
+    from config_class import LuciaConfig
+    from simulation_class import Simulation
 # mpl.use('Agg')
 
 
@@ -143,7 +147,8 @@ def parse_args():
 
 
 # Run
-start = time.time()
-main()
-end = time.time()
-print("Total time spent in LUCIA (s) : ", end - start)
+if __name__ == "__main__":
+    start = time.time()
+    main()
+    end = time.time()
+    print("Total time spent in LUCIA (s) : ", end - start)
